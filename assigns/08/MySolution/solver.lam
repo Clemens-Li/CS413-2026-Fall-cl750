@@ -1,0 +1,109 @@
+# Event values are (kind, column, row, board). Kinds are:
+# 0 try, 1 place, 2 reject, 3 backtrack, 4 solution, 5 done.
+# Internally the newest row is at the head of the board list; event snapshots
+# reverse it so all public boards are in row order.
+
+let
+  queen_safe : (sint, sint, List[sint]) -> bool =
+    fix safe(p) =>
+      if list_nilq(p.2) then true
+      else
+        let previous : sint = list_head(p.2)
+        in
+          if p.0 == previous then false
+          else if p.0 == previous - p.1 then false
+          else if p.0 == previous + p.1 then false
+          else safe(p.0, p.1 + 1, list_tail(p.2))
+        end;
+
+  solver : sint -> Strm[(sint, sint, sint, List[sint])] =
+    lam (size: sint) =>
+    let
+  event_nil : unit -> Strm[(sint, sint, sint, List[sint])] =
+    lam (u: unit) => lazy_make(lam (v: unit) => stcn_nil());
+
+  emit_lazy :
+    (sint, sint, sint, List[sint], unit -> Strm[(sint, sint, sint, List[sint])])
+    -> Strm[(sint, sint, sint, List[sint])] =
+    lam (p) =>
+      lazy_make(lam (u: unit) =>
+        stcn_cons(
+          (p.0, p.1, p.2, list_reverse(p.3)),
+          lazy_make(lam (v: unit) => lazy_eval(p.4(())))));
+
+  place : (sint, List[sint]) -> List[sint] =
+    lam (p) => list_cons(p.0, p.1);
+
+  check_safe :
+    (sint, sint, List[sint],
+     unit -> Strm[(sint, sint, sint, List[sint])],
+     unit -> Strm[(sint, sint, sint, List[sint])])
+    -> Strm[(sint, sint, sint, List[sint])] =
+    fix check(p) =>
+      if list_nilq(p.2) then p.3(())
+      else
+        let previous : sint = list_head(p.2)
+        in
+          if p.0 == previous then p.4(())
+          else if p.0 == previous - p.1 then p.4(())
+          else if p.0 == previous + p.1 then p.4(())
+          else check(p.0, p.1 + 1, list_tail(p.2), p.3, p.4)
+        end;
+
+  on_solution :
+    (List[sint], unit -> Strm[(sint, sint, sint, List[sint])])
+    -> Strm[(sint, sint, sint, List[sint])] =
+    lam (p) => emit_lazy(4, -1, -1, p.0, p.1);
+
+  search :
+    (sint, List[sint],
+     (List[sint], unit -> Strm[(sint, sint, sint, List[sint])])
+       -> Strm[(sint, sint, sint, List[sint])],
+     unit -> Strm[(sint, sint, sint, List[sint])])
+    -> Strm[(sint, sint, sint, List[sint])] =
+    fix search_row(p) =>
+      let
+        try_column :
+          (sint, sint, List[sint],
+           (List[sint], unit -> Strm[(sint, sint, sint, List[sint])])
+             -> Strm[(sint, sint, sint, List[sint])],
+           unit -> Strm[(sint, sint, sint, List[sint])])
+          -> Strm[(sint, sint, sint, List[sint])] =
+          fix attempt(a) =>
+            if a.1 >= size then a.4(())
+            else
+              emit_lazy(0, a.1, a.0, a.2,
+                lam (u: unit) =>
+                  check_safe(
+                    a.1, 1, a.2,
+                    lam (v: unit) =>
+                      let next_board : List[sint] = place(a.1, a.2)
+                      in
+                        emit_lazy(1, a.1, a.0, next_board,
+                          lam (w: unit) =>
+                            search_row(
+                              a.0 + 1, next_board, a.3,
+                              lam (x: unit) =>
+                                emit_lazy(3, a.1, a.0, a.2,
+                                  lam (y: unit) =>
+                                    attempt(
+                                      a.0, a.1 + 1, a.2, a.3, a.4))))
+                      end,
+                    lam (v: unit) =>
+                      emit_lazy(2, a.1, a.0, a.2,
+                        lam (w: unit) =>
+                          attempt(a.0, a.1 + 1, a.2, a.3, a.4))))
+      in
+        if p.0 == size then p.2(p.1, p.3)
+        else try_column(p.0, 0, p.1, p.2, p.3)
+      end;
+
+  root_exhausted : unit -> Strm[(sint, sint, sint, List[sint])] =
+    lam (u: unit) =>
+      emit_lazy(5, -1, -1, list_nil(), lam (v: unit) => event_nil(()))
+in
+  search(0, list_nil(), on_solution, root_exhausted)
+    end
+in
+  (solver, queen_safe)
+end

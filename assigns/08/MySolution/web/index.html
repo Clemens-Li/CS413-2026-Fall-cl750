@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>N-Queens Search</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <p class="eyebrow">LAMBDA3 · depth-first search</p>
+      <h1>N-Queens Search</h1>
+      <p>Watch the solver try candidates, reject conflicts, backtrack, and find solutions.</p>
+    </header>
+
+    <section class="workspace" aria-label="N-Queens animation">
+      <div class="board-wrap">
+        <div id="board" class="board" role="grid" aria-label="8 by 8 chessboard"></div>
+      </div>
+      <div class="side-panel">
+        <div class="controls" aria-label="Search controls">
+          <button id="start" type="button">Start</button>
+          <button id="step" type="button" disabled>Step</button>
+          <button id="play" type="button" disabled>Play</button>
+          <button id="next-solution" type="button" disabled>Next solution</button>
+          <button id="reset" type="button">Reset</button>
+        </div>
+        <label class="speed-control" for="speed">
+          Playback speed
+          <input id="speed" type="range" min="40" max="900" step="20" value="260">
+          <span id="speed-value">260 ms</span>
+        </label>
+        <p id="status" role="status" aria-live="polite">Ready. Start to open a lazy search stream.</p>
+        <p class="solution-count">Solutions found: <strong id="solution-count">0</strong></p>
+        <div class="legend" aria-label="Event colors">
+          <span><i class="swatch try"></i>Try</span>
+          <span><i class="swatch place"></i>Place</span>
+          <span><i class="swatch reject"></i>Reject</span>
+          <span><i class="swatch backtrack"></i>Backtrack</span>
+          <span><i class="swatch solution"></i>Solution</span>
+        </div>
+        <ol id="event-log" class="event-log" aria-label="Recent search events"></ol>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

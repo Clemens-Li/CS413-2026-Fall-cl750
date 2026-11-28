@@ -1,0 +1,25 @@
+body { margin: 0; font: 15px system-ui, sans-serif; color: #202124; }
+header { padding: 12px 20px; background: #243b53; color: white; display: flex; justify-content: space-between; align-items: center; }
+#lifetime-warning { background: #fff3cd; color: #664d03; padding: 8px; border-radius: 4px; }
+main { display: grid; grid-template-columns: 260px 1fr; min-height: calc(100vh - 72px); }
+aside { background: #eef2f5; padding: 16px; border-right: 1px solid #ccd; }
+#workspace { padding: 20px; }
+label { display: block; margin: 10px 0; }
+input, textarea, select { width: 100%; box-sizing: border-box; margin-top: 4px; }
+button { margin: 2px 4px 2px 0; }
+ul, ol { padding-left: 20px; }
+li button { margin: 2px; }
+.status { min-height: 24px; margin: 8px 0; }
+.unsaved { color: #b45309; font-size: 12px; }
+.pass { color: #166534; }
+.fail { color: #991b1b; }
+.stale { color: #9a3412; font-weight: bold; }
+
+[hidden] { display: none !important; }
+#workspace { min-width: 0; }
+#run-results { white-space: pre-wrap; overflow-wrap: anywhere; }
+#case-list, aside { overflow-wrap: anywhere; }
+@media (max-width: 700px) {
+  header { display: block; }
+  main { grid-template-columns: 1fr; }
+}

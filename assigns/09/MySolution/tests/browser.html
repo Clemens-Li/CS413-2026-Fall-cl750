@@ -1,0 +1,121 @@
+<!doctype html><title>Studio integration test</title>
+<iframe src="/" id="studio"></iframe>
+<script>
+const frame = document.querySelector("iframe");
+const doc = () => frame.contentDocument;
+const el = id => doc().getElementById(id);
+const click = id => el(id).click();
+const fill = (id, value) => {
+  el(id).value = value;
+  el(id).dispatchEvent(new Event("input", {bubbles:true}));
+};
+async function until(check, label, timeout = 15000) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    if (!doc().querySelector("main")?.inert && check()) return;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  throw Error(label);
+}
+frame.onload = async () => {
+  frame.onload = null;
+  try {
+    frame.contentWindow.prompt = () => "Arithmetic";
+    click("new-program");
+    await until(() => el("program-name").value === "Arithmetic", "create program");
+    fill("program-source","20 + 22");
+    if (!el("program-unsaved").textContent) throw Error("unsaved program missing");
+    click("save-program");
+    await until(() => el("program-status").textContent.includes("Saved revision 2"), "save program");
+    frame.contentWindow.location.reload();
+    await until(() => el("program-list")?.querySelector("button") && el("program-editor").hidden, "fresh session list");
+    el("program-list").querySelector("button").click();
+    await until(() => el("program-source").value === "20 + 22", "reopen saved source");
+    const saved = (await (await fetch("/api/v1/programs")).json()).items[0];
+    const read = await fetch("/api/v1/programs/" + saved.id);
+    const competing = await fetch("/api/v1/programs/" + saved.id, {
+      method:"PUT", headers:{"Content-Type":"application/json","If-Match": read.headers.get("ETag")},
+      body:JSON.stringify({name:saved.name,source:"43"})
+    });
+    if (!competing.ok) throw Error("competing save failed");
+    fill("program-source","44"); click("save-program");
+    await until(() => el("program-status").textContent.includes("Revision conflict"), "stale save");
+    if (el("program-source").value !== "44") throw Error("draft lost on conflict");
+    click("reload-program");
+    await until(() => el("program-source").value === "43", "reload winning edit");
+    frame.contentWindow.prompt = () => "Examples";
+    click("new-collection");
+    await until(() => el("collection-name").value === "Examples", "create collection");
+    for (const [index, [name, source, kind, expectation]] of [
+      ["Mismatch","0","value","1"], ["Answer","20 + 22","value","42"],
+      ["Runtime","1 / 0","error","type"],
+      ["Deadline","let fib : sint -> sint = fix fib(n: sint): sint => if n < 2 then n else fib(n - 1) + fib(n - 2) in fib(45) end","error","syntax"],
+      ["Syntax","if then","error","syntax"], ["Type","1 + true","error","type"]
+    ].entries()) {
+      fill("case-name", name); fill("case-source", source); fill("expected-kind", kind);
+      el("expected-kind").dispatchEvent(new Event("change"));
+      fill(kind === "value" ? "expected-value" : "expected-category", expectation);
+      if (!el("case-unsaved").textContent) throw Error("unsaved case missing");
+      click("save-case");
+      await until(() => el("case-list").children.length === index+1, "save " + name);
+    }
+    click("reload-collection");
+    await until(() => el("collection-status").textContent === "Revision 7", "reload cases");
+    const stored = (await (await fetch("/api/v1/collections")).json()).items[0];
+    const win = frame.contentWindow;
+    // Hold delivery of the first real RPC response until the UI has saved an edit.
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const fetchReal = win.fetch.bind(win);
+    win.fetch = async (...args) => {
+      const reply = await fetchReal(...args);
+      if (args[0] === "/rpc") await gate;
+      return reply;
+    };
+    click("run-collection");
+    el("case-list").children[1].querySelector("button").click();
+    fill("case-name", "Edited"); fill("case-source", "43"); fill("expected-value", "43");
+    click("save-case");
+    await until(() => el("case-list").children[1].textContent.includes("Edited"), "edit during run");
+    release();
+    await until(() => el("run-status").textContent.includes("(6/6)"), "run six saved cases");
+    const results = el("run-results").textContent;
+    const lines = results.split("\n").filter(line => /^(PASS|FAIL) /.test(line));
+    const verdicts = ["FAIL", "PASS", "FAIL", "FAIL", "PASS", "PASS"];
+    if (lines.length !== 6 || lines.some((line, i) => !line.startsWith(verdicts[i] + " [" + stored.cases[i].id + "] " + stored.cases[i].name + ":"))) throw Error(results);
+    if (!lines[2].includes("Internal error") || !lines[3].includes("Execution timed out")) throw Error(results);
+    if (!results.includes("Source snapshot: 20 + 22") || results.includes("Edited") ||
+        !el("run-status").textContent.includes("revision 7 | 3 passed, 3 failed")) throw Error(results);
+    win.fetch = fetchReal;
+
+    el("case-list").firstElementChild.querySelectorAll("button")[1].click();
+    await until(() => el("case-list").children.length === 5, "delete case");
+    const path = "/api/v1/collections/" + stored.id;
+    const latest = await fetch(path);
+    const renamed = await fetch(path, {method:"PUT", headers:{"Content-Type":"application/json",
+      "If-Match":latest.headers.get("ETag")}, body:JSON.stringify({name:"Server name"})});
+    if (!renamed.ok) throw Error("competing collection update");
+    fill("collection-name", "My draft"); click("save-collection");
+    await until(() => el("collection-status").textContent.includes("Revision conflict"), "stale collection");
+    if (el("collection-name").value !== "My draft" || !el("collection-unsaved").textContent) throw Error("collection draft lost");
+    click("reload-collection");
+    await until(() => el("collection-name").value === "Server name", "reload winning collection");
+    fill("collection-name", "  Smoke tests "); click("save-collection");
+    await until(() => el("collection-name").value === "Smoke tests", "trim and save metadata");
+
+    const stop = await fetch("/test-stop-lambda", {method:"POST"});
+    if (!stop.ok) throw Error("could not stop the test's LAMBDA3 instance");
+    click("run-collection");
+    await until(() => el("run-status").textContent.includes("(5/5)"), "offline run", 30000);
+    const offline = el("run-results").textContent.split("\n").filter(line => line.startsWith("FAIL "));
+    if (offline.length !== 5 || offline.some(line => !line.includes("HTTP 503"))) throw Error(offline.join("\n"));
+    click("delete-collection");
+    await until(() => !el("collection-list").children.length, "delete collection");
+    el("program-list").querySelector("button").click();
+    await until(() => !el("program-editor").hidden, "open remaining program");
+    click("delete-program");
+    await until(() => !el("program-list").children.length, "delete program");
+    await fetch("/test-result",{method:"POST",body:"ok"});
+  } catch(error) { await fetch("/test-result",{method:"POST",body:String(error)}); }
+};
+</script>

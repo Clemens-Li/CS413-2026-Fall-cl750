@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LAMBDA Studio Database</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header>
+    <h1>LAMBDA Studio</h1>
+    <div id="lifetime-warning">Database contents are cleared when this service process stops.</div>
+  </header>
+  <div id="global-error" role="alert"></div>
+  <main>
+    <aside>
+      <section>
+        <h2>Programs <span id="program-unsaved" class="unsaved"></span></h2>
+        <button id="new-program">New program</button>
+        <ul id="program-list"></ul>
+      </section>
+      <section>
+        <h2>Test Collections <span id="collection-unsaved"></span></h2>
+        <button id="new-collection">New collection</button>
+        <ul id="collection-list"></ul>
+      </section>
+    </aside>
+    <section id="workspace">
+      <div id="program-editor" hidden>
+        <h2>Program</h2>
+        <label>Name <input id="program-name"></label>
+        <label>Description <textarea id="program-description" rows="2"></textarea></label>
+        <label>Source <textarea id="program-source" rows="12"></textarea></label>
+        <div class="actions">
+          <button id="save-program">Save</button>
+          <button id="delete-program">Delete</button>
+          <button id="reload-program">Reload server copy</button>
+        </div>
+        <div id="program-status" class="status"></div>
+      </div>
+      <div id="collection-editor" hidden>
+        <h2>Collection</h2>
+        <label>Name <input id="collection-name"></label>
+        <label>Description <textarea id="collection-description" rows="2"></textarea></label>
+        <div class="actions">
+          <button id="save-collection">Save</button>
+          <button id="delete-collection">Delete</button>
+          <button id="reload-collection">Reload server copy</button>
+          <button id="run-collection">Run collection</button>
+        </div>
+        <div id="collection-status" class="status"></div>
+        <h3>Test cases <span id="case-unsaved"></span></h3>
+        <ol id="case-list"></ol>
+        <form id="case-form">
+          <input type="hidden" id="case-id">
+          <label>Name <input id="case-name" required></label>
+          <label>Source <textarea id="case-source" rows="5" required></textarea></label>
+          <label>Expected kind
+            <select id="expected-kind">
+              <option value="value">Successful formatted value</option>
+              <option value="error">Expected error</option>
+            </select>
+          </label>
+          <label id="expected-value-label">Value <textarea id="expected-value" rows="2"></textarea></label>
+          <label id="expected-category-label" hidden>Category
+            <select id="expected-category"><option>syntax</option><option>type</option></select>
+          </label>
+          <label>Description <textarea id="case-description" rows="2"></textarea></label>
+          <button type="submit" id="save-case">Add/update case</button>
+          <button type="button" id="clear-case">Clear form</button>
+        </form>
+        <div id="run-status" role="status"></div>
+        <pre id="run-results"></pre>
+      </div>
+    </section>
+  </main>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
