@@ -27,6 +27,12 @@ one collection's cases.
   record (including a missing child case) returns 404. For an existing target, a
   missing header returns 428, a stale tag returns 409, and a malformed tag returns
   400. Both 428 and stale 409 include the current revision and its ETag.
+- After transport-level checks (including body-size and route-parameter limits),
+  target lookup and `If-Match` validation happen before checking the request
+  content type or parsing/validating its JSON body. Therefore, for an existing
+  target, a missing or stale precondition takes precedence over an unsupported
+  media type, malformed JSON, or invalid fields. With a current precondition,
+  those request-body errors return 415 or 400 as applicable.
 - ETags are strong and quoted, for example `ETag: "3"`.
 - Cursors are opaque. The first list call captures a deep representation
   snapshot in memory. Later cursor calls return only that snapshot, in the

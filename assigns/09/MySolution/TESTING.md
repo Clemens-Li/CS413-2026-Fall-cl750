@@ -1,6 +1,6 @@
 # Assignment 9 verification
 
-On November 28, 2026, all **20 tests passed** in 19.562 seconds on Windows with Python 3.14.2, Flask 3.1.2 and Chrome 158. The run included 19 HTTP/contract tests and one end-to-end browser test. Run the following commands from `assigns/09`.
+On November 28, 2026, all **21 tests passed** in 20.998 seconds on Windows with Python 3.14.2, Flask 3.1.2 and Chrome 158. The run included 20 HTTP/contract tests and one end-to-end browser test. Run the following commands from `assigns/09`.
 
 ```powershell
 # Complete suite
@@ -18,6 +18,7 @@ python -B -m unittest discover -s MySolution/tests -p test_contract.py -v
 | Exact source, description and HTTP size boundaries, oversized DELETE and chunked requests, UTC timestamps, 404/405 and Allow | `test_transport_and_boundaries` |
 | Program CRUD, ETags, duplicate names, missing IDs and required headers | `test_program_crud_and_revision`, `test_missing_if_match_missing_record_and_duplicate_names` |
 | All conditional routes, malformed and stale tags, missing-child precedence, revision headers and unchanged records after rejection | `test_mutation_preconditions_and_missing_targets` |
+| Header preconditions take precedence over malformed JSON and unsupported content types | `test_preconditions_take_precedence_over_body_validation` |
 | Collection metadata CRUD, case CRUD and ordering, name trimming and uniqueness scopes, stable case IDs | `test_collection_cases_order_revisions_and_crud`, `test_collection_metadata_and_failed_mutations_are_atomic`, `test_name_scopes_order_and_atomic_validation` |
 | Page sizes, deterministic order, later additions, retained updates and deletions, replay, cross-resource tokens and a fresh store | `test_snapshot_pagination_and_page_boundaries`, `test_snapshot_retains_updated_and_deleted_records`, `test_collection_snapshot_replay_scope_and_restart` |
 | Per-kind, per-collection and total limits, capacity released by deletion, default and maximum page sizes | `test_live_capacity_and_release` |

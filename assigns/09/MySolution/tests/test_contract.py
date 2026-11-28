@@ -96,6 +96,51 @@ class ContractTests(unittest.TestCase):
             for headers in ({}, {"If-Match": '"99"'}):
                 self.assert_error(self.client.open(path, method=method, headers=headers), 404, "record_not_found")
 
+    def test_preconditions_take_precedence_over_body_validation(self):
+        program = self.create(PROGRAMS, {"name": "Precondition", "source": "1"}).json["program"]
+        path = PROGRAMS + "/" + program["id"]
+
+        stale_json = self.client.put(
+            path,
+            data=b'{"name":',
+            content_type="application/json",
+            headers={"If-Match": '"99"'},
+        )
+        self.assert_error(stale_json, 409, "revision_conflict")
+        self.assertEqual(stale_json.json["error"]["current_revision"], 1)
+
+        stale_media_type = self.client.put(
+            path,
+            data="not json",
+            content_type="text/plain",
+            headers={"If-Match": '"99"'},
+        )
+        self.assert_error(stale_media_type, 409, "revision_conflict")
+
+        missing_precondition = self.client.put(
+            path,
+            data=b'{"name":',
+            content_type="application/json",
+        )
+        self.assert_error(missing_precondition, 428, "revision_conflict")
+        self.assertEqual(missing_precondition.json["error"]["current_revision"], 1)
+
+        current_precondition = self.client.put(
+            path,
+            data=b'{"name":',
+            content_type="application/json",
+            headers={"If-Match": '"1"'},
+        )
+        self.assert_error(current_precondition, 400, "invalid_request")
+
+        current_media_type = self.client.put(
+            path,
+            data="not json",
+            content_type="text/plain",
+            headers={"If-Match": '"1"'},
+        )
+        self.assert_error(current_media_type, 415, "invalid_request")
+
     def test_name_scopes_order_and_atomic_validation(self):
         cp = self.collection_path(" Same ")
         other = self.collection_path("Other")
