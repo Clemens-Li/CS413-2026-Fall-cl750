@@ -1,0 +1,137 @@
+openapi: 3.1.0
+info:
+  title: Password-Authenticated LAMBDA-studio API
+  version: 1.0.0
+  description: Cookie-authenticated, CSRF-protected, SQLite-backed REST API.
+servers:
+  - url: http://127.0.0.1:5000
+paths:
+  /api/v1/health:
+    get:
+      responses:
+        "200":
+          description: Healthy
+  /api/v1/auth/csrf:
+    get:
+      responses:
+        "200":
+          description: Anonymous short-lived CSRF context
+  /api/v1/auth/register:
+    post:
+      security: []
+      responses:
+        "201": {description: Generic registration acknowledgement}
+        "400": {description: Validation failure}
+        "403": {description: CSRF or Origin failure}
+        "429": {description: Registration throttled}
+  /api/v1/auth/login:
+    post:
+      security: []
+      responses:
+        "200": {description: Authenticated and session cookie set}
+        "401": {description: Generic invalid credentials}
+        "403": {description: CSRF or Origin failure}
+        "429": {description: Login throttled}
+  /api/v1/auth/logout:
+    post:
+      responses:
+        "200": {description: Session revoked}
+        "401": {description: Missing session}
+        "403": {description: CSRF or Origin failure}
+  /api/v1/auth/me:
+    get:
+      responses:
+        "200": {description: Public account ID and username}
+        "401": {description: Missing session}
+  /api/v1/auth/password:
+    put:
+      responses:
+        "200": {description: Verifier changed, sessions revoked, session rotated}
+        "401": {description: Invalid session or current password}
+        "403": {description: CSRF or Origin failure}
+  /api/v1/programs:
+    get:
+      responses:
+        "200": {description: Account-scoped snapshot page}
+        "401": {description: Missing session}
+    post:
+      responses:
+        "201": {description: Created program}
+        "401": {description: Missing session}
+        "403": {description: CSRF or Origin failure}
+        "409": {description: Duplicate or capacity conflict}
+  /api/v1/programs/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string}
+    get:
+      responses:
+        "200": {description: Account-owned program}
+        "404": {description: Unknown or cross-account record}
+    put:
+      responses:
+        "200": {description: Updated program}
+        "409": {description: Stale revision or duplicate name}
+        "428": {description: Missing If-Match}
+    delete:
+      responses:
+        "204": {description: Deleted}
+        "409": {description: Stale revision}
+        "428": {description: Missing If-Match}
+  /api/v1/collections:
+    get:
+      responses:
+        "200": {description: Account-scoped collection snapshot page}
+    post:
+      responses:
+        "201": {description: Created collection}
+  /api/v1/collections/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string}
+    get:
+      responses:
+        "200": {description: Account-owned collection}
+        "404": {description: Unknown or cross-account record}
+    put:
+      responses:
+        "200": {description: Updated collection metadata}
+        "409": {description: Stale revision or duplicate name}
+        "428": {description: Missing If-Match}
+    delete:
+      responses:
+        "204": {description: Deleted collection and cases}
+  /api/v1/collections/{id}/cases:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string}
+    post:
+      responses:
+        "201": {description: Case appended atomically}
+        "409": {description: Stale revision, duplicate, or capacity}
+        "428": {description: Missing If-Match}
+  /api/v1/collections/{id}/cases/{case_id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string}
+      - name: case_id
+        in: path
+        required: true
+        schema: {type: string}
+    put:
+      responses:
+        "200": {description: Case updated atomically}
+    delete:
+      responses:
+        "200": {description: Case deleted atomically}
+  /rpc:
+    post:
+      description: Separate public Assign07 JSON-RPC endpoint; documented in Assig07/RPC.md
