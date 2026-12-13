@@ -48,6 +48,10 @@ def text_field(
     value = data.get(field)
     if not isinstance(value, str):
         raise invalid(f"'{field}' must be a string.")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise invalid(f"'{field}' must contain valid Unicode.") from None
     if trim:
         value = value.strip()
     if required and not value:

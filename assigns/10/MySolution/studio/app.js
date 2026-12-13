@@ -2,14 +2,28 @@
 
 class AuthenticationAdapter {
   constructor() { this.csrfToken = null; this.user = null; }
+  rememberToken(token) {
+    this.csrfToken = token;
+    this.refreshAt = Date.now() + 9 * 60 * 1000;
+  }
+  async ensureToken() {
+    if (this.csrfToken && Date.now() < this.refreshAt) return;
+    await this.bootstrap();
+    const previous = this.user;
+    const current = await this.me();
+    if (!current || current.id !== previous?.id) {
+      showSignIn("Session changed. Sign back in to continue editing.");
+      throw new Error("Sign in again to continue.");
+    }
+  }
   async bootstrap() {
-    const response = await fetch("/api/v1/auth/csrf", { credentials: "same-origin" });
+    const response = await fetch("/api/v1/auth/csrf", { credentials: "same-origin", referrerPolicy: "same-origin", cache: "no-store" });
     if (!response.ok) throw new Error("Could not establish the secure form context.");
     const body = await response.json();
-    this.csrfToken = body.csrfToken;
+    this.rememberToken(body.csrfToken);
   }
   async register(username, password) {
-    if (!this.csrfToken) await this.bootstrap();
+    await this.bootstrap();
     const response = await fetch("/api/v1/auth/register", {
       method: "POST", credentials: "same-origin",
       headers: { "Content-Type": "application/json", "X-CSRF-Token": this.csrfToken },
@@ -17,10 +31,9 @@ class AuthenticationAdapter {
     });
     const body = await response.json();
     if (!response.ok) throw Object.assign(new Error(body.error?.message || "Registration failed."), body.error);
-    await this.bootstrap();
   }
   async login(username, password) {
-    if (!this.csrfToken) await this.bootstrap();
+    await this.bootstrap();
     const response = await fetch("/api/v1/auth/login", {
       method: "POST", credentials: "same-origin",
       headers: { "Content-Type": "application/json", "X-CSRF-Token": this.csrfToken },
@@ -29,20 +42,37 @@ class AuthenticationAdapter {
     const body = await response.json();
     if (!response.ok) throw Object.assign(new Error(body.error?.message || "Sign-in failed."), body.error);
     this.user = body.user;
-    this.csrfToken = body.csrfToken;
+    this.rememberToken(body.csrfToken);
+  }
+  async changePassword(currentPassword, newPassword) {
+    await this.ensureToken();
+    const response = await fetch("/api/v1/auth/password", {
+      method: "PUT", credentials: "same-origin",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": this.csrfToken },
+      body: JSON.stringify({ currentPassword, newPassword }),
+    });
+    const body = await response.json();
+    if (!response.ok) {
+      if (body.error?.code === "authentication_required") showSignIn("Session expired. Sign in again.");
+      if (response.status === 403) this.csrfToken = null;
+      throw new Error(body.error?.message || "Password change failed.");
+    }
+    this.rememberToken(body.csrfToken);
   }
   async logout() {
-    if (!this.csrfToken) await this.bootstrap();
+    await this.ensureToken();
     const response = await fetch("/api/v1/auth/logout", {
       method: "POST", credentials: "same-origin",
       headers: { "X-CSRF-Token": this.csrfToken },
     });
+    if (response.status === 401) return;
     if (!response.ok) {
+      if (response.status === 403) this.csrfToken = null;
       const body = await response.json();
       throw Object.assign(new Error(body.error?.message || "Sign-out failed."), body.error);
     }
     this.user = null;
-    await this.bootstrap();
+    this.csrfToken = null;
   }
   async me() {
     const response = await fetch("/api/v1/auth/me", { credentials: "same-origin" });
@@ -57,6 +87,8 @@ class AuthenticationAdapter {
 class StorageAdapter {
   constructor(auth, base = "") { this.auth = auth; this.base = base; }
   async request(path, options = {}) {
+    const changing = ["POST", "PUT", "DELETE", "PATCH"].includes(options.method);
+    if (changing) await this.auth.ensureToken();
     let response;
     try {
       response = await fetch(`${this.base}${path}`, {
@@ -64,7 +96,7 @@ class StorageAdapter {
         credentials: "same-origin",
         headers: {
           ...(options.body ? { "Content-Type": "application/json" } : {}),
-          ...(["POST", "PUT", "DELETE", "PATCH"].includes(options.method) && this.auth.csrfToken ? { "X-CSRF-Token": this.auth.csrfToken } : {}),
+          ...(changing ? { "X-CSRF-Token": this.auth.csrfToken } : {}),
           ...(options.headers || {}),
         },
       });
@@ -74,6 +106,15 @@ class StorageAdapter {
     if (response.status === 204) return null;
     const body = await response.json().catch(() => ({}));
     if (!response.ok) {
+      if (response.status === 401) {
+        this.auth.user = null;
+        this.auth.csrfToken = null;
+        showSignIn("Session expired. Sign in again to save your edits.");
+      }
+      if (response.status === 403) {
+        this.auth.csrfToken = null;
+        throw new Error("The security check failed. Retry to refresh the form token or sign in again.");
+      }
       const detail = body.error || {};
       const error = new Error(detail.message || `Request failed (${response.status}).`);
       error.status = response.status;
@@ -95,6 +136,7 @@ class StorageAdapter {
     } while (cursor);
     return items;
   }
+  async health() { return this.request("/api/v1/health"); }
   async programs() { return this.list("/api/v1/programs"); }
   async collections() { return this.list("/api/v1/collections"); }
   async getProgram(id) { return this.request(`/api/v1/programs/${encodeURIComponent(id)}`); }
@@ -116,6 +158,7 @@ class Lambda3Client {
     let response;
     try {
       response = await fetch(this.endpoint, {
+        credentials: "omit",
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ jsonrpc: "2.0", method: "lambda.interpret", params: { source }, id: crypto.randomUUID() }),
       });
@@ -137,7 +180,7 @@ class Lambda3Client {
 const auth = new AuthenticationAdapter();
 const api = new StorageAdapter(auth);
 const lambda3 = new Lambda3Client();
-const state = { program: null, collection: null, etag: null, editingCase: null, dirty: false, caseDirty: false };
+const state = { owner: null, run: 0, program: null, collection: null, programEtag: null, collectionEtag: null, editingCase: null, dirty: false, caseDirty: false };
 const $ = (selector) => document.querySelector(selector);
 const message = (text, isError = false) => {
   const box = $("#message"); box.textContent = text; box.classList.toggle("error", isError);
@@ -172,7 +215,7 @@ async function refreshLists() {
 }
 
 function showProgram(row, etag = etagOf(row)) {
-  state.program = row; state.etag = etag; setClean();
+  state.program = row; state.programEtag = etag; setClean();
   $("#editor-kind").textContent = "Saved program";
   $("#editor-heading").textContent = row.name;
   $("#program-name").value = row.name;
@@ -184,7 +227,7 @@ function showProgram(row, etag = etagOf(row)) {
 
 function newProgram(skipConfirm = false) {
   if (!skipConfirm && state.dirty && !window.confirm("Discard the unsaved program edits?")) return;
-  state.program = null; state.etag = null;
+  state.program = null; state.programEtag = null;
   $("#editor-kind").textContent = "Unsaved draft";
   $("#editor-heading").textContent = "Create a program";
   $("#program-name").value = ""; $("#program-description").value = ""; $("#program-source").value = "";
@@ -206,7 +249,7 @@ function currentProgramPayload() {
 async function saveProgram() {
   try {
     const result = state.program
-      ? await api.updateProgram(state.program.id, currentProgramPayload(), state.etag)
+      ? await api.updateProgram(state.program.id, currentProgramPayload(), state.programEtag)
       : await api.createProgram(currentProgramPayload());
     showProgram(result.body.program, result.etag);
     message("Program saved."); await refreshLists();
@@ -220,7 +263,9 @@ async function saveProgram() {
 }
 
 async function removeProgram(id) {
-  const row = await api.getProgram(id);
+  const row = state.program?.id === id
+    ? { body: { program: state.program }, etag: state.programEtag }
+    : await api.getProgram(id);
   const discardsEdits = state.program?.id === id && state.dirty;
   const prompt = discardsEdits
     ? `Delete “${row.body.program.name}” and discard its unsaved edits?`
@@ -231,12 +276,18 @@ async function removeProgram(id) {
   message("Program deleted."); await refreshLists();
 }
 
+function clearRun() {
+  state.run++;
+  $("#run-results").replaceChildren();
+}
+
 function showCollection(row, etag) {
-  state.collection = row; state.etag = etag || etagOf(row); state.editingCase = null;
+  if (state.collection?.id !== row.id) clearRun();
+  state.collection = row; state.collectionEtag = etag || etagOf(row); state.editingCase = null;
   $("#collection-name").value = row.name;
   $("#collection-dirty").classList.add("hidden");
   $("#collection-heading").textContent = row.name;
-  resetCaseForm(); renderCases(); $("#run-results").replaceChildren();
+  resetCaseForm(); renderCases();
 }
 
 function resetCaseForm() {
@@ -287,11 +338,11 @@ async function loadCollection(id) {
 }
 
 async function saveCollection() {
-  const payload = { name: $("#collection-name").value, description: "" };
+  const payload = { name: $("#collection-name").value, description: state.collection?.description ?? "" };
   try {
     const caseDraft = captureCaseDraft();
     const result = state.collection
-      ? await api.updateCollection(state.collection.id, payload, state.etag)
+      ? await api.updateCollection(state.collection.id, payload, state.collectionEtag)
       : await api.createCollection(payload);
     showCollection(result.body.collection, result.etag);
     restoreCaseDraft(caseDraft);
@@ -308,13 +359,16 @@ async function saveCollection() {
 async function addOrUpdateCase() {
   try {
     if (!state.collection) { await saveCollection(); if (!state.collection) return; }
+    if ($("#collection-name").value !== state.collection.name) {
+      message("Save the collection name before changing cases.", true); return;
+    }
     const wasEditing = Boolean(state.editingCase);
     const kind = $("#expected-kind").value;
     const expected = kind === "value" ? { kind, value: $("#expected-value").value } : { kind: "error", category: kind };
-    const payload = { name: $("#case-name").value, source: $("#case-source").value, expected, description: "" };
+    const payload = { name: $("#case-name").value, source: $("#case-source").value, expected, description: state.collection.cases.find(item => item.id === state.editingCase)?.description ?? "" };
     const result = state.editingCase
-      ? await api.updateCase(state.collection.id, state.editingCase, payload, state.etag)
-      : await api.addCase(state.collection.id, payload, state.etag);
+      ? await api.updateCase(state.collection.id, state.editingCase, payload, state.collectionEtag)
+      : await api.addCase(state.collection.id, payload, state.collectionEtag);
     showCollection(result.body.collection, result.etag); message(wasEditing ? "Case updated." : "Case added."); await refreshLists();
   } catch (error) { await showCollectionConflict(error); }
 }
@@ -328,6 +382,7 @@ async function showCollectionConflict(error) {
 }
 
 function editCase(caseId) {
+  if (state.caseDirty && !window.confirm("Discard the unsaved case edits?")) return;
   const row = state.collection?.cases.find((item) => item.id === caseId); if (!row) return;
   state.editingCase = caseId; $("#case-name").value = row.name; $("#case-source").value = row.source;
   $("#expected-kind").value = row.expected.kind === "value" ? "value" : row.expected.category;
@@ -337,8 +392,11 @@ function editCase(caseId) {
 }
 
 async function deleteCase(caseId) {
+  if ($("#collection-name").value !== state.collection.name || state.caseDirty) {
+    message("Save the collection name and case edits before deleting a case.", true); return;
+  }
   try {
-    const result = await api.deleteCase(state.collection.id, caseId, state.etag);
+    const result = await api.deleteCase(state.collection.id, caseId, state.collectionEtag);
     showCollection(result.body.collection, result.etag); message("Case deleted."); await refreshLists();
   } catch (error) { await showCollectionConflict(error); }
 }
@@ -349,7 +407,9 @@ async function runCollection() {
   }
   if (!state.collection || !state.collection.cases.length) { message("Save or select a collection with at least one test case.", true); return; }
   const snapshots = state.collection.cases.map((item) => structuredClone(item));
-  const output = $("#run-results"); output.replaceChildren();
+  clearRun();
+  const run = state.run;
+  const output = $("#run-results");
   message(`Running ${snapshots.length} source snapshots through LAMBDA3…`);
   for (const snapshot of snapshots) {
     let actual = null, passed = false, detail = "";
@@ -364,6 +424,7 @@ async function runCollection() {
         passed = true; detail = "Received expected type error";
       } else detail = error.message;
     }
+    if (run !== state.run) return;
     const item = document.createElement("div"); item.className = `result ${passed ? "pass" : "fail"}`;
     item.innerHTML = `<strong>${passed ? "PASS" : "FAIL"}</strong>${escaped(snapshot.name)} <span class="record-meta">case ${escaped(snapshot.id)}</span><div>${escaped(detail)}</div><div class="case-snippet">Snapshot source: ${escaped(snapshot.source)}</div>`;
     output.append(item);
@@ -374,13 +435,13 @@ async function runCollection() {
 
 function expectedLabel(expected) { return expected.kind === "value" ? `value ${expected.value}` : `${expected.category} error`; }
 
-$("#new-program").addEventListener("click", newProgram);
+$("#new-program").addEventListener("click", () => newProgram());
 $("#save-program").addEventListener("click", saveProgram);
 $("#new-collection").addEventListener("click", () => {
   const collectionDirty = state.collection ? $("#collection-name").value !== state.collection.name : Boolean($("#collection-name").value);
   if ((collectionDirty || state.caseDirty) && !window.confirm("Discard unsaved collection or case edits?")) return;
-  state.collection = null; state.etag = null; $("#collection-name").value = ""; $("#collection-heading").textContent = "New collection";
-  $("#collection-dirty").classList.add("hidden"); $("#case-list").innerHTML = '<p class="muted">Save the collection before adding cases.</p>'; resetCaseForm(); $("#run-results").replaceChildren();
+  state.collection = null; state.collectionEtag = null; $("#collection-name").value = ""; $("#collection-heading").textContent = "New collection";
+  $("#collection-dirty").classList.add("hidden"); $("#case-list").innerHTML = '<p class="muted">Save the collection before adding cases.</p>'; resetCaseForm(); clearRun();
 });
 $("#save-collection").addEventListener("click", saveCollection);
 $("#add-case").addEventListener("click", addOrUpdateCase);
@@ -408,48 +469,101 @@ $("#case-list").addEventListener("click", (event) => {
   const remove = event.target.closest("[data-delete-case]"); if (remove) deleteCase(remove.dataset.deleteCase);
 });
 
-async function completeSignIn() {
-  const username = $("#auth-username").value;
-  const password = $("#auth-password").value;
-  await auth.login(username, password);
-  $("#auth-password").value = "";
-  $("#auth-panel").classList.add("hidden");
-  $("#account-status").textContent = `Signed in as ${auth.user.username}`;
-  $("#logout").classList.remove("hidden");
-  await refreshLists();
-  message("Signed in. Your unsaved library work remains in place.");
+function hidePasswordForm() {
+  $("#password-panel").reset();
+  $("#password-panel").classList.add("hidden");
 }
 
-$("#signin").addEventListener("click", async () => {
-  try { await completeSignIn(); }
-  catch (error) { message(error.message, true); }
+function showSignIn(status) {
+  auth.user = null;
+  auth.csrfToken = null;
+  hidePasswordForm();
+  $(".layout").classList.add("hidden");
+  $("#auth-panel").classList.remove("hidden");
+  $("#logout").classList.add("hidden");
+  $("#toggle-password").classList.add("hidden");
+  $("#account-status").textContent = status;
+  $("#auth-password").focus();
+}
+
+function showWorkspace() {
+  if (state.owner && state.owner !== auth.user.id) {
+    state.collection = null;
+    state.collectionEtag = null;
+    $("#collection-name").value = "";
+    $("#collection-heading").textContent = "New collection";
+    $("#collection-dirty").classList.add("hidden");
+    resetCaseForm();
+    renderCases();
+    clearRun();
+    newProgram(true);
+  }
+  state.owner = auth.user.id;
+  state.username = auth.user.username.toLowerCase();
+  $("#program-list").replaceChildren();
+  $("#collection-list").replaceChildren();
+  $("#auth-password").value = "";
+  $("#auth-panel").classList.add("hidden");
+  $("#account-status").textContent = "Signed in as " + auth.user.username;
+  $("#logout").classList.remove("hidden");
+  $("#toggle-password").classList.remove("hidden");
+  $(".layout").classList.remove("hidden");
+}
+
+$("#auth-panel").addEventListener("submit", async event => {
+  event.preventDefault();
+  try {
+    const username = $("#auth-username").value;
+    if (state.owner && username.trim().toLowerCase() !== state.username &&
+        !window.confirm("Switching accounts will clear the previous workspace and its drafts. Continue?")) return;
+    await auth.login(username, $("#auth-password").value);
+    showWorkspace();
+    message("Signed in. Your workspace is ready.");
+    await refreshLists();
+  } catch (error) { message(error.message, true); }
 });
+
+$("#toggle-password").addEventListener("click", () => {
+  if (!$("#password-panel").classList.contains("hidden")) return hidePasswordForm();
+  $("#password-panel").classList.remove("hidden");
+  $("#current-password").focus();
+});
+$("#cancel-password").addEventListener("click", hidePasswordForm);
+$("#password-panel").addEventListener("submit", async event => {
+  event.preventDefault();
+  try {
+    await auth.changePassword($("#current-password").value, $("#new-password").value);
+    hidePasswordForm();
+    message("Password changed. Other sessions were signed out.");
+  } catch (error) { message(error.message, true); }
+});
+
 $("#register").addEventListener("click", async () => {
   try {
     await auth.register($("#auth-username").value, $("#auth-password").value);
-    message("Registration request accepted. Sign in with the new account.");
+    message("Registration request accepted. Try signing in. This response does not confirm whether the name was available.");
   } catch (error) { message(error.message, true); }
 });
 $("#logout").addEventListener("click", async () => {
   try {
     await auth.logout();
-    $("#auth-panel").classList.remove("hidden");
-    $("#account-status").textContent = "Not signed in";
-    $("#logout").classList.add("hidden");
-    message("Signed out. Unsaved edits remain in this page.");
+    showSignIn("Not signed in");
+    message("Signed out. Sign in with the same account to resume your drafts.");
   } catch (error) { message(error.message, true); }
 });
 
 (async function initialize() {
-  try { const response = await fetch("/api/v1/health"); if (!response.ok) throw new Error(); $("#service-status").textContent = "Database service online"; }
+  try { await api.health(); $("#service-status").textContent = "Database service online"; }
   catch { $("#service-status").textContent = "Database service unavailable"; }
   try {
-    await auth.bootstrap();
+    if (location.pathname === "/register") {
+      $("#auth-heading").textContent = "Register an account";
+      $("#auth-password").autocomplete = "new-password";
+    }
     const user = await auth.me();
     if (user) {
-      $("#auth-panel").classList.add("hidden");
-      $("#account-status").textContent = `Signed in as ${user.username}`;
-      $("#logout").classList.remove("hidden");
+      await auth.bootstrap();
+      showWorkspace();
       await refreshLists();
     } else {
       $("#account-status").textContent = "Not signed in";

@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LAMBDA-studio · CS413</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f5ee;color:#103b43;font:clamp(16px,min(2.05vw,3.35vh),36px)/1.36 "Segoe UI",Arial,sans-serif}
+section{display:none;min-height:100vh;padding:5vh 7.5vw 11vh;position:relative}
+section.active{display:flex;flex-direction:column}
+header,nav,.hero{display:flex;align-items:center;justify-content:space-between}
+header,.by,nav{font-size:.65em;letter-spacing:.055em;font-weight:600}
+header{color:#267064}article{margin:auto 0;padding:3vh 0}
+h1{font-size:2.06em;letter-spacing:-.045em;line-height:1.08;margin:0 0 .36em}h2{font-size:1em;color:#20705e;margin:0 0 .4em}p{margin:.4em 0}.lead{font-size:1.06em;max-width:47em}.body{margin-top:1.2em}.pair{display:grid;grid-template-columns:1fr 1fr;gap:5vw}.pair>div{border-top:3px solid #55ac90;padding-top:.65em}.pair strong{display:block;margin:0 0 .4em}
+code,pre,.hero{font-family:Consolas,monospace}code{font-size:.96em;color:#026655}pre{font-size:.94em;margin:.6em 0;padding:.8em 1em;color:#daf8dd;background:#103b43;white-space:pre-wrap;overflow-wrap:anywhere}
+table{border-collapse:collapse;width:100%;font-size:.92em}th,td{padding:.57em 0;border-top:1px solid #8ab0a3;text-align:left;vertical-align:top}th{width:23%;color:#1e685c;padding-right:1.1em}
+section:first-of-type,section:last-of-type{background:#103b43;color:#f5f5eb}section:first-of-type :is(header,code),section:last-of-type :is(header,h2){color:#9be0bd}
+.hero{font-size:2.4em;border-block:1px solid #61aa96;padding:.55em 0;margin:.6em 0}.hero small{display:block;font:500 .34em "Segoe UI",sans-serif}.tokens{justify-content:space-around;text-align:center}
+nav{position:fixed;bottom:3vh;left:7.5vw;right:7.5vw;color:#50766e;gap:1em}
+nav span{margin-right:auto}button{color:white;background:#184f50;border:1px solid #458275;border-radius:6px;padding:.4em .85em;cursor:pointer;font:inherit}nav.dark{color:#a1d5c1}
+progress{appearance:none;border:0;height:5px;position:fixed;bottom:0;width:100%;accent-color:#59bf9b}progress::-webkit-progress-value{background:#56c29d}progress::-webkit-progress-bar{background:#a2c6b930}
+aside{display:none}.notes aside{position:absolute;inset:15% 7.5vw auto;background:#fff;color:#123c41;padding:1.5em;box-shadow:0 .6em 3em #002b3240;display:block;border-top:5px solid #52a78c;max-height:70vh;overflow:auto}
+aside b{color:#21735f}
+@media(max-width:650px){.pair{grid-template-columns:1fr;gap:1em}.hero{font-size:1.6em}section{padding:4vh 5vw 14vh}nav{background:#103b43;color:white;left:0;right:0;bottom:0;padding:1em}nav span{display:none}}
+@page{size:13.333in 7.5in;margin:0}
+@media print{body{font-size:22px;print-color-adjust:exact}section,section.active{display:flex;flex-direction:column;break-after:page;min-height:0;height:7.49in;padding:.5in .85in}section:last-of-type{break-after:auto}nav,progress,.notes aside{display:none}}
+</style></head><body>
+<section id="slide-1" aria-label="LAMBDA-studio">
+<header><span>λ &nbsp; LAMBDA-studio</span><span>CS413 · Assignment 10 &nbsp; / &nbsp; 01</span></header>
+<article><h1>LAMBDA-studio</h1><p class="lead">What happens between saving <code>20 + 22</code> and seeing <code>42</code>?</p>
+<div class="body"><div class="hero"><span>20 + 22</span><span>→</span><span>sint</span><span>→</span><span>42</span></div><p class="by">Clemens Li &nbsp; · &nbsp; Boston University &nbsp; · &nbsp; December 2026</p></div></article>
+<aside><b>Speaker notes &nbsp; · &nbsp; N to close</b><p>Open the studio in a second tab before starting. Keep the terminal ready for the recovery check. Use disposable accounts, and keep passwords, cookies and token values off screen. Arrow keys change slides. Press N to return to the slide.</p></aside>
+</section>
+<section id="slide-2" aria-label="Two paths from the same editor">
+<header><span>λ &nbsp; LAMBDA-studio</span><span>Architecture &nbsp; / &nbsp; 02</span></header>
+<article><h1>Two paths from the same editor</h1><p class="lead">Flask serves the studio and both APIs on one loopback origin. Each path has a different job.</p>
+<div class="body"><table><tr><th>Sign in</th><td>Account forms → AuthenticationAdapter → auth routes → Argon2id verification and SQLite sessions</td></tr><tr><th>Save</th><td>Editor → StorageAdapter → REST → session, Origin and CSRF checks → DatabaseService → SQLiteStore</td></tr><tr><th>Run</th><td>Saved case copies → Lambda3Client → public <code>POST /rpc</code> → parser, checker and evaluator</td></tr></table></div></article>
+<aside><b>Speaker notes &nbsp; · &nbsp; N to close</b><p>Trace one save. The browser sends JSON and a CSRF header. It attaches its HttpOnly cookie automatically. The server resolves an account, validates the body and commits before the editor displays success. A save stores even invalid syntax so the user can test for syntax errors. RPC takes source with no database interface.</p></aside>
+</section>
+<section id="slide-3" aria-label="Why two registrations can both return 201">
+<header><span>λ &nbsp; LAMBDA-studio</span><span>Identity &nbsp; / &nbsp; 03</span></header>
+<article><h1>Why two registrations can both return 201</h1><p class="lead">Registering <code> Alice </code> and <code>alice</code> yields one account and two identical acknowledgements.</p>
+<div class="body"><div class="pair"><div><h2>Username</h2>Trim surrounding space, require 3–32 ASCII letters, digits, underscores or hyphens, and start with a letter or digit. A unique folded key handles lookup.</div><div><h2>Password</h2>Normalize to NFC. Accept 15–256 code points, spaces and paste. Reject common and project-specific guesses. Store a salted Argon2id verifier with its parameters.</div></div></div></article>
+<aside><b>Speaker notes &nbsp; · &nbsp; N to close</b><p>The display name is separate from the random immutable owner ID. An insert ignores only a conflict on the normalized name. A duplicate cannot replace the original password. The boundary test logs in with the first password and rejects the second. Unknown usernames use dummy verification and the same 401 as a wrong password.</p></aside>
+</section>
+<section id="slide-4" aria-label="What a password check costs">
+<header><span>λ &nbsp; LAMBDA-studio</span><span>Identity &nbsp; / &nbsp; 04</span></header>
+<article><h1>What a password check costs</h1><p class="lead">Argon2id uses 19 MiB of memory, two iterations and one lane. Each stored verifier carries the salt and cost needed to check it.</p>
+<div class="body"><table><tr><th>Local timing</th><td>Ten calls per operation after warm-up. Median hash time was <b>40.7 ms</b> and verification took <b>42.1 ms</b>.</td></tr><tr><th>Registration</th><td>Three attempts per name and 20 per client in 60 seconds. New and duplicate names consume the same quota.</td></tr><tr><th>Credential checks</th><td>Login and password change each allow 15 per account and 30 per client per minute. Repeated failures add 2–60 second delays.</td></tr></table></div></article>
+<aside><b>Speaker notes &nbsp; · &nbsp; N to close</b><p>The work factor raises memory cost per guess while keeping the local form responsive. A successful login can upgrade older settings. One key follows the account across addresses. The client key limits attempts across many names. The timed test shows Retry-After falling from two to one despite another request, then permits a valid login. Shared addresses can inconvenience legitimate users.</p></aside>
+</section>
+<section id="slide-5" aria-label="The cookie is only a lookup key">
+<header><span>λ &nbsp; LAMBDA-studio</span><span>Sessions &nbsp; / &nbsp; 05</span></header>
+<article><h1>The cookie is only a lookup key</h1><p class="lead">Login generates 256 random bits. SQLite stores a SHA-256 verifier, the account ID, CSRF verifier, timestamps and revocation flag.</p>
+<div class="body"><table><tr><th>Every request</th><td>Hash the cookie and check the row, revocation and both deadlines. Idle time is 30 minutes. The absolute limit stays at 12 hours.</td></tr><tr><th>GET /auth/me</th><td>Return the public username and account ID only. A missing or expired session receives JSON 401.</td></tr><tr><th>Rotate or revoke</th><td>Login replaces the presented session. A verified password change revokes all prior sessions and issues a new one. Logout revokes the row and clears the cookie.</td></tr></table></div></article>
+<aside><b>Speaker notes &nbsp; · &nbsp; N to close</b><p>The routes here are relative to /api/v1. A browser cookie may outlive the server idle limit. Sign out and replay the old cookie in the automated test. It receives 401. The two-client password-change test shows the old session on the other client also stops working.</p></aside>
+</section>
+<section id="slide-6" aria-label="Why a valid cookie can still get 403">
+<header><span>λ &nbsp; LAMBDA-studio</span><span>Request security &nbsp; / &nbsp; 06</span></header>
+<article><h1>Why a valid cookie can still get 403</h1><p class="lead">Cookies travel automatically. Every state-changing REST request must also carry a matching token and the exact Origin.</p>
+<div class="body"><div class="pair"><div><h2>Bootstrap</h2><code>GET /api/v1/auth/csrf</code> accepts the configured Origin or, when absent, a same-origin Referer. Anonymous forms receive a signed context cookie.</div><div><h2>Write</h2>Send the signed 10-minute token in <code>X-CSRF-Token</code>. A signed-in token binds to the session. Login and password change invalidate old contexts.</div></div></div></article>
+<aside><b>Speaker notes &nbsp; · &nbsp; N to close</b><p>Session cookies are HttpOnly, SameSite=Lax, Path=/ and have no broad Domain. HTTPS adds Secure and __Host-. Loopback is the only HTTP exception. The adapter holds the CSRF token in memory. Never log passwords, cookies, tokens or verifiers. The route tests reject absent and invalid tokens and absent or foreign Origins, including register and login.</p></aside>
+</section>
+<section id="slide-7" aria-label="A foreign record looks missing">
+<header><span>λ &nbsp; LAMBDA-studio</span><span>Authorization &nbsp; / &nbsp; 07</span></header>
+<article><h1>A foreign record looks missing</h1><p class="lead">Account B can create a program named like A’s. Looking up A’s ID still produces <code>404 record_not_found</code>.</p>
+<div class="body"><pre>SELECT * FROM collections
+WHERE id = ? AND owner_id = ?</pre><table><tr><th>Ownership</th><td>The session supplies the second parameter. A case inherits its parent’s owner. Check ownership before returning a revision.</td></tr><tr><th>Evidence</th><td>Two clients tried reads, updates, deletes and case insertion. The foreign and missing responses matched. A’s data was unchanged.</td></tr></table></div></article>
+<aside><b>Speaker notes &nbsp; · &nbsp; N to close</b><p>A valid session establishes identity, which is different from permission to touch a specific record. In test_foreign_records_match_missing_on_all_writes_and_reads, both clients can use the same name. A 428 containing the current revision for a foreign ID would leak existence, so lookup comes first.</p></aside>
+</section>
+<section id="slide-8" aria-label="The revision belongs to the whole collection">
+<header><span>λ &nbsp; LAMBDA-studio</span><span>REST and schema &nbsp; / &nbsp; 08</span></header>
+<article><h1>The revision belongs to the whole collection</h1><p class="lead">An account owns programs and collections. Each has a name, timestamps and revision. Cases have a parent, ID, position, source and expected outcome.</p>
+<div class="body"><table><tr><th>Create</th><td><code>POST /collections</code> → 201 and <code>ETag: "1"</code>. Source belongs to programs and cases, not collection metadata.</td></tr><tr><th>Append</th><td><code>POST /collections/{id}/cases</code> with <code>If-Match: "1"</code> inserts a case and returns the full collection at revision 2.</td></tr><tr><th>Race</th><td>Two writers submit revision 1. One commits. The other gets 409 with current revision 2. A missing precondition gives 428.</td></tr></table></div></article>
+<aside><b>Speaker notes &nbsp; · &nbsp; N to close</b><p>All routes on this slide start with /api/v1. Inputs omit server fields and reject unknown keys. A name must be nonblank after trimming. The API checks a 100,000-character source limit. Case PUT keeps ID and order. Case DELETE compacts positions. Collection DELETE cascades. Demonstrate the two-tab stale edit and the explicit reload option.</p></aside>
+</section>
+<section id="slide-9" aria-label="A page belongs to one account and one moment">
+<header><span>λ &nbsp; LAMBDA-studio</span><span>REST and schema &nbsp; / &nbsp; 09</span></header>
+<article><h1>A page belongs to one account and one moment</h1><p class="lead">A cursor must keep returning the original records even if the library changes between page requests.</p>
+<div class="body"><table><tr><th>First read</th><td>Order full representations by ID. For a multi-page result, save the snapshot, owner and resource kind. Return an opaque cursor to the next offset.</td></tr><tr><th>Later reads</th><td>Changing or deleting a program leaves the captured page intact. A different account or resource kind gets 400. Restart discards the chain.</td></tr><tr><th>Bounds</th><td>50 items by default, at most 100 per page. Each account has 10,000 combined records. A collection holds up to 500 cases.</td></tr></table></div></article>
+<aside><b>Speaker notes &nbsp; · &nbsp; N to close</b><p>Show test_list_snapshot_survives_update_delete_and_create and test_cursor_is_account_and_kind_bound. Saving full representations simplifies consistency but uses disk space for each multi-page snapshot. A single page does not need a persistent snapshot. Unlike session rows, cursors are intentionally cleared at startup.</p></aside>
+</section>
+<section id="slide-10" aria-label="Interrupt a case write at the commit boundary">
+<header><span>λ &nbsp; LAMBDA-studio</span><span>Durability &nbsp; / &nbsp; 10</span></header>
+<article><h1>Interrupt a case write at the commit boundary</h1><p class="lead">SQLite serializes writers under <code>BEGIN IMMEDIATE</code>. The case insert and parent revision change share one commit.</p>
+<div class="body"><div class="pair"><div><h2>Exit before commit</h2><strong>Revision 1 · 0 cases</strong>Stop the child after both changes but before commit. Reopen the file. The complete earlier collection is still present.</div><div><h2>Exit after commit</h2><strong>Revision 2 · 1 case</strong>Exit immediately after the transaction returns. Reopen and verify the name, source and expected value. Both databases pass integrity checks.</div></div></div></article>
+<aside><b>Speaker notes &nbsp; · &nbsp; N to close</b><p>Run python -m pytest -q tests/test_recovery.py. The child calls os._exit, so normal Python cleanup cannot supply rollback. The separate injected exception test also shows that a failed HTTP write returns 500. WAL lets readers see committed versions. FULL synchronizes the log at commit. Foreign keys prevent orphans. This tests process loss, not a physical power cut.</p></aside>
+</section>
+<section id="slide-11" aria-label="Restart preserves sessions. Restore removes them.">
+<header><span>λ &nbsp; LAMBDA-studio</span><span>Recovery &nbsp; / &nbsp; 11</span></header>
+<article><h1>Restart preserves sessions. Restore removes them.</h1><p class="lead">The online SQLite backup API copies committed data while the service runs. Backups still contain sensitive password verifiers.</p>
+<div class="body"><table><tr><th>Restart</th><td>Reopen the same file. An unexpired cookie retrieves the saved library. Bootstrap again if the signing key changed.</td></tr><tr><th>Backup</th><td>Check integrity, foreign keys and tables. Remove sessions and snapshots in memory, vacuum, recheck and write the separate backup.</td></tr><tr><th>Restore</th><td>Validate a fresh file. The previous cookie gets 401. Sign in again and verify the recovered record before selecting the new database path.</td></tr></table></div></article>
+<aside><b>Speaker notes &nbsp; · &nbsp; N to close</b><p>Show the README commands and the two passing command-line recovery trials. A corrupt or unrelated file must never replace good data. Preserve the original database and matching sidecars. A restore also restores passwords from that time. Without session removal an old backup could revive a logged-out session.</p></aside>
+</section>
+<section id="slide-12" aria-label="From seven characters to one tree">
+<header><span>λ &nbsp; LAMBDA-studio</span><span>LAMBDA3 · scanner and parser &nbsp; / &nbsp; 12</span></header>
+<article><h1>From seven characters to one tree</h1><p class="lead">The scanner matches a token at the current offset and skips whitespace and comments. Offsets identify where a syntax error starts.</p>
+<div class="body"><div class="hero tokens"><span>20<small>int · 0</small></span><span>+<small>symbol · 3</small></span><span>22<small>int · 5</small></span><span>EOF<small>end · 7</small></span></div><pre>D0Eop2("+", D0Eint(20), D0Eint(22))</pre></div></article>
+<aside><b>Speaker notes &nbsp; · &nbsp; N to close</b><p>Point to _tokens and _Parser in LAMBDA3/lambda3.py. _Parser.expression handles forms such as lam, if and let. The additive parser consumes multiplicative subexpressions. For 2 + 3 * 4 the right subtree multiplies first, giving 14. A missing expression in if then prevents construction of a complete tree.</p></aside>
+</section>
+<section id="slide-13" aria-label="Both operands must satisfy the operator">
+<header><span>λ &nbsp; LAMBDA-studio</span><span>LAMBDA3 · type checking &nbsp; / &nbsp; 13</span></header>
+<article><h1>Both operands must satisfy the operator</h1><p class="lead">The checker walks the tree with a type environment. The solver reconciles inferred and required types before evaluation.</p>
+<div class="body"><table><tr><th>Literal</th><td><code>D0Eint(20)</code> and <code>D0Eint(22)</code> each have type <code>TSint()</code>.</td></tr><tr><th>Operator</th><td>Integer addition accepts two integers and returns <code>TSint()</code>. The public type formatter prints <code>sint</code>.</td></tr><tr><th>Counterexample</th><td><code>1 + true</code> parses. A Boolean operand fails integer addition. <code>missing</code> fails name lookup. Both return -32011.</td></tr></table></div></article>
+<aside><b>Speaker notes &nbsp; · &nbsp; N to close</b><p>Explain _TypeSolver.unify. Checking an application compares the argument with the function domain, and the application receives the result type. A conditional requires a Boolean test and compatible branch types. A syntax error is -32010 and stops before checking. A type error stops before execution.</p></aside>
+</section>
+<section id="slide-14" aria-label="The tree evaluates to a value">
+<header><span>λ &nbsp; LAMBDA-studio</span><span>LAMBDA3 · evaluation &nbsp; / &nbsp; 14</span></header>
+<article><h1>The tree evaluates to a value</h1><p class="lead">The evaluator visits the operands, applies addition and wraps the result. The studio compares the formatted string exactly.</p>
+<div class="body"><pre>D0Eint(20)  →  D0Vint(20)
+D0Eint(22)  →  D0Vint(22)
+20 + 22     →  D0Vint(42)  →  "42"</pre><p><code>d0exp_evaluate</code> returns the value. <code>d0val_format</code> supplies the public representation for JSON-RPC.</p></div></article>
+<aside><b>Speaker notes &nbsp; · &nbsp; N to close</b><p>Contrast type and value. The type is sint and the runtime integer is 42. The case stores the string "42". Returning a different string fails even if it looks numerically similar. Conditions evaluate only the selected branch. Ordinary applications evaluate their argument before entering the function.</p></aside>
+</section>
+<section id="slide-15" aria-label="A closure remembers where it was defined">
+<header><span>λ &nbsp; LAMBDA-studio</span><span>LAMBDA3 · functions &nbsp; / &nbsp; 15</span></header>
+<article><h1>A closure remembers where it was defined</h1><p class="lead">A type environment maps names to types. A runtime environment maps names to values.</p>
+<div class="body"><pre>let f : sint -&gt; sint = lam (x: sint) =&gt; x + 1
+in f(41) end</pre><table><tr><th>Definition</th><td>The checker binds x to sint. The evaluator creates a <code>D0Vlam</code> with the defining environment and lambda tree.</td></tr><tr><th>Application</th><td>Evaluate 41, extend the captured environment with x = 41, look up the newest binding and add 1. The result is 42.</td></tr></table></div></article>
+<aside><b>Speaker notes &nbsp; · &nbsp; N to close</b><p>Point to D0Elets, D0Eapp, _d0val_apply and d0env_search. A recursive D0Vfix makes its own name available in the body. The factorial test computes 6! = 720. Lexical scope prevents a caller’s unrelated variable of the same name from changing the closure’s meaning.</p></aside>
+</section>
+<section id="slide-16" aria-label="One checked tree, two compiler targets">
+<header><span>λ &nbsp; LAMBDA-studio</span><span>LAMBDA3 · compilation &nbsp; / &nbsp; 16</span></header>
+<article><h1>One checked tree, two compiler targets</h1><p class="lead">The compilers generate temporary variables for operands and operations. These are the arithmetic bodies inside the generated helpers.</p>
+<div class="body"><div class="pair"><div><h2>Python</h2><pre>_v1 = 20
+_v2 = 22
+_v3 = (_v1 + _v2)
+return _v3</pre></div><div><h2>JavaScript</h2><pre>let _v1 = 20;
+let _v2 = 22;
+let _v3 = (_v1 + _v2);
+return _v3;</pre></div></div></div></article>
+<aside><b>Speaker notes &nbsp; · &nbsp; N to close</b><p>lambda.compile validates the target, parses and type-checks, then calls d0exp_compile or d0exp_compile_js. Both emit runtime helpers and a _lambda_main function. The mounted test checks the emitted addition in each output. The collection uses interpretation. It never evaluates generated code in the browser.</p></aside>
+</section>
+<section id="slide-17" aria-label="How the studio knows what failed">
+<header><span>λ &nbsp; LAMBDA-studio</span><span>LAMBDA3 · transport &nbsp; / &nbsp; 17</span></header>
+<article><h1>How the studio knows what failed</h1><p class="lead"><code>POST /rpc</code> accepts a JSON-RPC 2.0 method, object parameters and an ID. The response echoes the ID.</p>
+<div class="body"><table><tr><th>Dispatch</th><td><code>lambda.typecheck</code> returns a type. <code>lambda.compile</code> returns source. <code>lambda.interpret</code> returns type and formatted value.</td></tr><tr><th>Validation</th><td>Reject missing or blank source, more than 65,536 UTF-8 bytes or an unknown compiler target with -32602.</td></tr><tr><th>Execution</th><td>The parent waits up to two seconds for a child’s pipe. A timeout gives -32012. Only -32010 and -32011 match expected syntax and type errors.</td></tr></table></div></article>
+<aside><b>Speaker notes &nbsp; · &nbsp; N to close</b><p>The browser generates a request ID and retains its own cloned case for each call. The RPC worker parses, checks and evaluates. A malformed request, a failed transport or a timeout cannot satisfy an expected language error. A failing case does not stop later cases. The two-second deadline is for interpretation only.</p></aside>
+</section>
+<section id="slide-18" aria-label="Run the saved cases">
+<header><span>λ &nbsp; LAMBDA-studio</span><span>Live walkthrough &nbsp; / &nbsp; 18</span></header>
+<article><h1>Run the saved cases</h1><p class="lead">Register a disposable account, sign in and save <code>20 + 22</code> as Addition. Reload and reopen it.</p>
+<div class="body"><table><tr><th>Recover a draft</th><td>Change the source to <code>21 + 21</code>. Sign out in a second tab. Try to save, sign in again and save the retained draft.</td></tr><tr><th>Create Arithmetic</th><td>Add Sum with <code>20 + 22</code> and formatted value <code>42</code>. Add Incomplete with <code>if then</code> and expected syntax error.</td></tr><tr><th>Run collection</th><td>Reopen Arithmetic. Show the two passing rows, each case ID and its captured source. The expected syntax error counts as a pass.</td></tr></table></div></article>
+<aside><b>Speaker notes &nbsp; · &nbsp; N to close</b><p>Switch to the live studio and perform these steps. Show the dirty badge and 401 without displaying headers. If needed, python tools/check_demo.py repeats the flow against a new database. Point to the expected outcome, the returned value and the original source of each case.</p></aside>
+</section>
+<section id="slide-19" aria-label="What the automated checks showed">
+<header><span>λ &nbsp; LAMBDA-studio</span><span>Evidence &nbsp; / &nbsp; 19</span></header>
+<article><h1>What the automated checks showed</h1><p class="lead"><b>98 tests and 25 subtests passed.</b> Separate live HTTP and Chromium demonstrations also passed.</p>
+<div class="body"><table><tr><th>HTTP</th><td>Malformed verifiers failed closed. Origin and token checks rejected every unsafe library route. The HEAD regression test preserved the record and its revision.</td></tr><tr><th>Persistence</th><td>Concurrent updates returned 200 and 409. Both abrupt exits recovered complete states. A restored cookie failed, then fresh sign-in retrieved the data.</td></tr><tr><th>Browser and RPC</th><td>During a run, the browser delayed the second real request and saved <code>missing</code> over <code>if then</code>. The first run kept its syntax result. The next run matched the new type error.</td></tr></table></div></article>
+<aside><b>Speaker notes &nbsp; · &nbsp; N to close</b><p>Use TESTING.md to locate each assertion. Flask clients use temporary databases. Controlled clocks and reduced capacity limits are test-only. The language tests include factorial, lists, tuples, malformed syntax and both compiler outputs. No mock password verifier or interpreter is used in the successful demos. The browser also checks a second account starts with a blank workspace.</p></aside>
+</section>
+<section id="slide-20" aria-label="What the evidence leaves open">
+<header><span>λ &nbsp; LAMBDA-studio</span><span>Limits &nbsp; / &nbsp; 20</span></header>
+<article><h1>What the evidence leaves open</h1><p class="lead">This is a single-process classroom service. SQLite serializes writers and the in-process rate limits reset at restart.</p>
+<div class="body"><div class="pair"><div><h2>Outside scope</h2>No email verification, identity proofing, password reset, external recovery or MFA. No public deployment, power-loss simulation or production load test.</div><div><h2>Next improvement</h2>Schedule restore drills into isolated files. Confirm a known record, a fresh login and a rejected old session so a bad backup is discovered before it is needed.</div></div></div></article>
+<aside><b>Speaker notes &nbsp; · &nbsp; N to close</b><p>The optional public bonus requires a reachable HTTPS deployment and outside-network evidence. Those checks were not performed. Explain why the current manual backup and restore process is appropriate locally and why protecting backup files remains necessary.</p></aside>
+</section>
+<nav aria-label="Presentation controls"><span>CS413 &nbsp; / &nbsp; Clemens Li</span><button id="notes">Notes · N</button><button id="prev" aria-label="Previous">←</button><b id="count"></b><button id="next" aria-label="Next">→</button></nav>
+<progress value="1"></progress>
+<script>
+const slides=[...document.querySelectorAll("section")],get=s=>document.querySelector(s);
+let index=0;
+function show(n){
+  document.body.classList.remove("notes");
+  index=Math.min(slides.length-1,Math.max(0,n));
+  slides.forEach((s,i)=>s.classList.toggle("active",i===index));
+  get("#count").textContent=(index+1)+" / "+slides.length;
+  get("nav").classList.toggle("dark",index===0||index===slides.length-1);
+  get("progress").max=slides.length; get("progress").value=index+1;
+  window.scrollTo(0,0);
+}
+get("#prev").onclick=()=>show(index-1);
+get("#next").onclick=()=>show(index+1);
+get("#notes").onclick=()=>document.body.classList.toggle("notes");
+document.addEventListener("keydown",e=>{
+  if(e.altKey||e.ctrlKey||e.metaKey)return;
+  if(["ArrowRight","PageDown","ArrowLeft","PageUp","Home","End"].includes(e.key)){
+    e.preventDefault();
+    show(e.key==="Home"?0:e.key==="End"?slides.length-1:index+(["ArrowRight","PageDown"].includes(e.key)?1:-1));
+  }else if(e.key.toLowerCase()==="n")get("#notes").click();
+  else if(e.key==="Escape")document.body.classList.remove("notes");
+});
+show(0);
+</script></body></html>

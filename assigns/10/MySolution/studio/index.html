@@ -9,19 +9,29 @@
 <body>
   <header class="topbar">
     <div><p class="eyebrow">LAMBDA-studio · Assign10</p><h1>Program library</h1></div>
-    <div class="status"><span class="pulse"></span><span id="service-status">Checking LAMBDA-studio service…</span><span id="account-status" class="muted"></span><button id="logout" class="secondary hidden">Sign out</button></div>
+    <div class="status"><span class="pulse"></span><span id="service-status">Checking LAMBDA-studio service…</span><span id="account-status" class="muted"></span><button id="toggle-password" class="secondary hidden">Change password</button><button id="logout" class="secondary hidden">Sign out</button></div>
   </header>
   <main>
-    <section id="auth-panel" class="panel auth-panel">
+    <form id="auth-panel" method="post" class="panel auth-panel">
       <div><p class="eyebrow">Application account</p><h2 id="auth-heading">Sign in or register</h2></div>
-      <label for="auth-username">Username</label><input id="auth-username" autocomplete="username" maxlength="32">
-      <label for="auth-password">Password</label><input id="auth-password" type="password" autocomplete="current-password">
-      <div class="buttons"><button id="signin" class="primary">Sign in</button><button id="register" class="secondary">Register</button></div>
-      <small class="muted">Passwords are at least 15 Unicode code points. Browser JS never receives or stores the session cookie.</small>
-    </section>
-    <div class="notice"><strong>Durable service</strong><span>Saved library records survive service restarts. This local account system does not provide email recovery or MFA.</span></div>
+      <label for="auth-username">Username</label><input id="auth-username" autocomplete="username" required>
+      <label for="auth-password">Password</label><input id="auth-password" type="password" autocomplete="current-password" required>
+      <div class="buttons"><button type="submit" id="signin" class="primary">Sign in</button><button type="button" id="register" class="secondary">Register</button></div>
+      <small class="muted">Choose 3–32 letters (A–Z), digits, underscores or hyphens, starting with a letter or digit. Use 15–256 Unicode characters for your password. To protect account privacy, registration gives the same reply for new and taken usernames.</small>
+    </form>
+    <form id="password-panel" method="post" class="panel auth-panel hidden">
+      <h2>Change your password</h2>
+      <label for="current-password">Current password</label>
+      <input id="current-password" type="password" autocomplete="current-password" required>
+      <label for="new-password">New password (15–256 characters)</label>
+      <input id="new-password" type="password" autocomplete="new-password" required>
+      <div class="buttons"><button class="primary" id="change-password">Update password</button>
+      <button class="secondary" type="button" id="cancel-password">Cancel</button></div>
+      <small class="muted">This signs out your other sessions.</small>
+    </form>
+    <div class="notice"><strong>Local accounts</strong><span>LAMBDA-studio manages passwords and sessions. Saved records survive restarts and can be restored from a backup using the README. Email recovery and MFA are unavailable.</span></div>
     <div id="message" class="message" role="status" aria-live="polite"></div>
-    <section class="layout">
+    <section class="layout hidden">
       <aside class="panel library">
         <div class="section-title"><div><p class="eyebrow">Your workspace</p><h2>Saved programs</h2></div><button id="new-program" class="icon-button" aria-label="Create a new program">＋</button></div>
         <div id="program-list" class="record-list"></div>

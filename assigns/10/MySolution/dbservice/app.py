@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import logging
+import os
+from urllib.parse import urlsplit
 import secrets
-import unicodedata
 from pathlib import Path
 from typing import Any
 
 from flask import Flask, jsonify, request, send_from_directory
 from werkzeug.exceptions import BadRequest, HTTPException, RequestEntityTooLarge
 
-from .auth import AuthLayer, normalize_password, normalize_username, utc_now, iso
+from .auth import CSRF_SECONDS, AuthLayer, login_password, normalize_password, normalize_username, utc_now, iso
 from .errors import ApiError
 from .lambda_rpc import register_rpc_routes
 from .service import DatabaseService
@@ -31,11 +32,20 @@ logger = logging.getLogger(__name__)
 def create_app(store: SQLiteStore | None = None, database: str | None = None) -> Flask:
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = MAX_REQUEST_BYTES
-    app.config["APPLICATION_ORIGIN"] = __import__("os").environ.get("LAMBDA_APPLICATION_ORIGIN", "http://127.0.0.1:5000")
-    app.config["SECURE_COOKIES"] = __import__("os").environ.get("LAMBDA_SECURE_COOKIES", "0") == "1"
-    app.config["SECRET_KEY"] = __import__("os").environ.get("LAMBDA_SECRET_KEY", "development-only-change-in-production")
+    app.config["APPLICATION_ORIGIN"] = os.environ.get("LAMBDA_APPLICATION_ORIGIN", "http://127.0.0.1:5000")
+    origin = urlsplit(app.config["APPLICATION_ORIGIN"])
+    loopback = origin.hostname in {"localhost", "127.0.0.1", "::1"}
+    if origin.scheme not in {"https", "http"} or not origin.hostname or origin.path or origin.query or origin.fragment or origin.username or origin.password:
+        raise ValueError("Configure a single application origin without a path or credentials.")
+    if origin.scheme == "http" and not loopback:
+        raise ValueError("HTTP development requires a loopback origin.")
+    app.config["SECURE_COOKIES"] = origin.scheme == "https" or os.environ.get("LAMBDA_SECURE_COOKIES") == "1"
+    secret = os.environ.get("LAMBDA_SECRET_KEY")
+    if not loopback and (not secret or len(secret) < 32):
+        raise ValueError("Configure a random deployment key of at least 32 characters.")
+    app.config["SECRET_KEY"] = secret or secrets.token_urlsafe(32)
     app.json.sort_keys = False
-    repository = store if store is not None else SQLiteStore(database or __import__("os").environ.get("LAMBDA_DATABASE", "lambda_studio.sqlite3"))
+    repository = store if store is not None else SQLiteStore(database or os.environ.get("LAMBDA_DATABASE", "lambda_studio.sqlite3"))
     auth = AuthLayer(repository, app.config["SECRET_KEY"])
     service = DatabaseService(repository)
     app.extensions["database_store"] = repository
@@ -59,18 +69,28 @@ def create_app(store: SQLiteStore | None = None, database: str | None = None) ->
     def studio_asset(filename: str):
         return send_from_directory(studio_dir, filename)
 
+    @app.after_request
+    def prevent_account_caching(response):
+        if request.path.startswith("/api/"):
+            response.cache_control.no_store = True
+        return response
+
     @app.errorhandler(ApiError)
     def api_error(error: ApiError):
         response = jsonify(error.body())
         response.status_code = error.status
+        if error.current_revision is not None:
+            response.set_etag(str(error.current_revision))
         return response
 
     @app.errorhandler(RequestEntityTooLarge)
     def too_large(_error: RequestEntityTooLarge):
+        del _error
         return jsonify({"error": {"code": "invalid_request", "message": "Request body exceeds the 1000000-byte limit."}}), 413
 
     @app.errorhandler(BadRequest)
     def malformed_json(_error: BadRequest):
+        del _error
         return jsonify({"error": {"code": "invalid_request", "message": "Malformed JSON request body."}}), 400
 
     @app.errorhandler(HTTPException)
@@ -80,7 +100,7 @@ def create_app(store: SQLiteStore | None = None, database: str | None = None) ->
 
     @app.errorhandler(Exception)
     def unexpected(error: Exception):
-        logger.exception("Unexpected LAMBDA-studio service failure")
+        logger.error("Unexpected LAMBDA-studio service failure (%s)", type(error).__name__)
         return jsonify({"error": {"code": "internal_error", "message": "An unexpected server error occurred."}}), 500
 
     def json_body() -> dict[str, Any]:
@@ -115,35 +135,32 @@ def create_app(store: SQLiteStore | None = None, database: str | None = None) ->
     def require_csrf(account_id: str | None = None, csrf_verifier: str | None = None) -> None:
         check_origin()
         token = request.headers.get("X-CSRF-Token")
-        if not token:
-            raise ApiError(403, "csrf_validation_failed", "A valid CSRF token is required.")
         if account_id is None:
-            context = request.cookies.get(csrf_cookie_name)
-            if not context or not auth.valid_csrf_token(token, context):
-                raise ApiError(403, "csrf_validation_failed", "A valid CSRF token is required.")
-            return
-        if "." not in token:
-            raise ApiError(403, "csrf_validation_failed", "A valid CSRF token is required.")
-        context = token.rsplit(".", 1)[0]
-        if auth.verifier_hash(context) != csrf_verifier or not auth.valid_csrf_token(token, context):
+            valid = auth.valid_csrf_token(token, anonymous=request.cookies.get(csrf_cookie_name))
+        else:
+            valid = auth.valid_csrf_token(token, session_verifier=csrf_verifier)
+        if not valid:
             raise ApiError(403, "csrf_validation_failed", "A valid CSRF token is required.")
 
     def set_session_cookie(response, session_id: str) -> None:
         response.set_cookie(
             session_cookie_name, session_id, httponly=True, secure=app.config["SECURE_COOKIES"],
-            samesite="Lax", path="/",
+            samesite="Lax", path="/", max_age=auth.absolute_seconds,
         )
 
-    def clear_session_cookie(response) -> None:
+    def clear_named_cookie(response, name: str) -> None:
         response.set_cookie(
-            session_cookie_name, "", httponly=True, secure=app.config["SECURE_COOKIES"],
+            name, "", httponly=True, secure=app.config["SECURE_COOKIES"],
             samesite="Lax", path="/", expires=0,
         )
 
-    def entity_response(key: str, row: dict[str, Any], status: int = 200):
-        response = jsonify({key: row})
-        response.status_code = status
-        response.headers["ETag"] = f'"{row["revision"]}"'
+    def clear_session_cookie(response) -> None:
+        clear_named_cookie(response, session_cookie_name)
+
+    def rate_limited(wait: int):
+        response = jsonify({"error": {"code": "rate_limited", "message": "Please try again later."}})
+        response.status_code = 429
+        response.headers["Retry-After"] = str(wait)
         return response
 
     @app.get("/api/v1/health")
@@ -152,90 +169,105 @@ def create_app(store: SQLiteStore | None = None, database: str | None = None) ->
 
     @app.get("/api/v1/auth/csrf")
     def csrf_bootstrap():
-        context = secrets.token_urlsafe(24)
-        token = auth.csrf_token(context)
-        response = jsonify({"csrfToken": token})
+        # Browsers normally send Referer instead of Origin for same-origin GET.
+        if "Origin" in request.headers or not request.referrer:
+            check_origin()
+        else:
+            try:
+                referrer = urlsplit(request.referrer)
+                referrer_origin = f"{referrer.scheme}://{referrer.netloc}"
+            except ValueError:
+                raise ApiError(403, "csrf_validation_failed", "Origin validation failed.") from None
+            if referrer_origin != app.config["APPLICATION_ORIGIN"]:
+                raise ApiError(403, "csrf_validation_failed", "Origin validation failed.")
+        cookie = request.cookies.get(session_cookie_name)
+        if auth.get_session(cookie):
+            token = auth.refresh_session_csrf(cookie)
+            if token:
+                response = jsonify({"csrfToken": token})
+                response.cache_control.no_store = True
+                return response
+        context = auth.anonymous_context()
+        response = jsonify({"csrfToken": auth.csrf_token(context)})
+        response.cache_control.no_store = True
         response.set_cookie(
             csrf_cookie_name, context, httponly=True, secure=app.config["SECURE_COOKIES"],
-            samesite="Lax", path="/", max_age=600,
+            samesite="Lax", path="/", max_age=CSRF_SECONDS,
         )
         return response
 
     @app.post("/api/v1/auth/register")
     def register():
-        require_csrf()
+        require_csrf(*(auth.get_session(request.cookies.get(session_cookie_name)) or ()))
+        wait = auth.throttle.attempt((f"register-client:{request.remote_addr}", 20))
+        if wait:
+            return rate_limited(wait)
         body = json_body()
         if set(body) - {"username", "password"}:
             raise ApiError(400, "invalid_request", "Unexpected registration fields.")
         username = normalize_username(body.get("username"))
-        password = normalize_password(body.get("password"))
-        key = username.casefold()
-        client_key = request.remote_addr or "unknown"
-        wait = auth.throttle.blocked(key, client_key)
+        # Charge identical quotas for new and existing usernames to keep the reply generic.
+        wait = auth.throttle.attempt((f"register-account:{username.casefold()}", 3))
         if wait:
-            response = jsonify({"error": {"code": "rate_limited", "message": "Please try again later."}})
-            response.status_code, response.headers["Retry-After"] = 429, str(wait)
-            return response
+            return rate_limited(wait)
+        password = normalize_password(body.get("password"))
+        verifier = auth.hasher.hash(password)
         with repository.transaction() as connection:
-            duplicate = connection.execute(
-                "SELECT 1 FROM accounts WHERE username_normalized=?", (username.casefold(),)
-            ).fetchone()
-            if duplicate:
-                auth.throttle.failure(key)
-                auth.throttle.failure(client_key)
-            else:
-                account_id = secrets.token_urlsafe(24)
-                now = iso(utc_now())
-                try:
-                    connection.execute(
-                        "INSERT INTO accounts(id,username,username_normalized,password_verifier,created_at,updated_at)"
-                        " VALUES(?,?,?,?,?,?)",
-                        (account_id, username, username.casefold(), auth.hash_password(password), now, now),
-                    )
-                except Exception:
-                    raise ApiError(500, "internal_error", "An unexpected server error occurred.")
-                auth.throttle.success(key, client_key)
+            now = iso(utc_now())
+            connection.execute(
+                "INSERT INTO accounts(id,username,username_normalized,password_verifier,created_at,updated_at)"
+                " VALUES(?,?,?,?,?,?) ON CONFLICT(username_normalized) DO NOTHING",
+                (secrets.token_urlsafe(24), username, username.casefold(), verifier, now, now),
+            )
         return jsonify({"ok": True, "message": "If the account can be created, registration is complete."}), 201
 
     @app.post("/api/v1/auth/login")
     def login():
-        require_csrf()
+        require_csrf(*(auth.get_session(request.cookies.get(session_cookie_name)) or ()))
         body = json_body()
         if set(body) - {"username", "password"}:
             raise ApiError(400, "invalid_request", "Unexpected login fields.")
         username = normalize_username(body.get("username"))
-        password = unicodedata_normalize(body.get("password"))
-        client_key = request.remote_addr or "unknown"
-        wait = auth.throttle.blocked(username.casefold(), client_key)
+        wait = auth.throttle.attempt((f"login-client:{request.remote_addr}", 30),
+                                     (f"login-account:{username.casefold()}", 15))
         if wait:
-            return generic_login_failure(wait)
-        with repository.connect() as connection:
-            account = connection.execute(
-                "SELECT id,password_verifier FROM accounts WHERE username_normalized=?", (username.casefold(),)
-            ).fetchone()
-        valid = account is not None and auth.verify_password(password, account["password_verifier"])
-        if not valid:
-            auth.throttle.failure(username.casefold())
+            return rate_limited(wait)
+        account_key = f"account:{username.casefold()}"
+        client_key = f"client:{request.remote_addr or 'unknown'}"
+        client_wait = auth.throttle.retry_after(client_key)
+        if client_wait:
+            return rate_limited(client_wait)
+        password = login_password(body.get("password"))
+        account_wait = auth.throttle.retry_after(account_key)
+        if account_wait:
+            return rate_limited(account_wait)
+        if password is None:
+            auth.throttle.failure(account_key)
             auth.throttle.failure(client_key)
             return generic_login_failure()
-        auth.throttle.success(username.casefold(), client_key)
-        session_id, csrf_token, _ = auth.create_session(account["id"])
-        response = jsonify({"ok": True, "user": {"id": account["id"], "username": username}, "csrfToken": csrf_token})
+        with repository.connect() as connection:
+            account = connection.execute(
+                "SELECT id,username,password_verifier FROM accounts WHERE username_normalized=?",
+                (username.casefold(),),
+            ).fetchone()
+        verifier = account["password_verifier"] if account is not None else auth.dummy_verifier
+        valid = auth.verify_password(password, verifier) and account is not None
+        if not valid:
+            auth.throttle.failure(account_key)
+            auth.throttle.failure(client_key)
+            return generic_login_failure()
+        auth.throttle.success(account_key, client_key)
+        session_id, csrf_token = auth.login_session(
+            account["id"], password, account["password_verifier"], request.cookies.get(session_cookie_name),
+        )
+        response = jsonify({"ok": True, "user": {"id": account["id"], "username": account["username"]}, "csrfToken": csrf_token})
         set_session_cookie(response, session_id)
-        response.set_cookie(csrf_cookie_name, "", expires=0, path="/")
+        clear_named_cookie(response, csrf_cookie_name)
         return response
 
-    def unicodedata_normalize(value):
-        import unicodedata
-        if not isinstance(value, str):
-            return ""
-        return unicodedata.normalize("NFC", value)
-
-    def generic_login_failure(wait: int = 0):
+    def generic_login_failure():
         response = jsonify({"error": {"code": "invalid_credentials", "message": "Username or password is invalid."}})
         response.status_code = 401
-        if wait:
-            response.headers["Retry-After"] = str(wait)
         return response
 
     @app.post("/api/v1/auth/logout")
@@ -245,7 +277,7 @@ def create_app(store: SQLiteStore | None = None, database: str | None = None) ->
         auth.revoke_session(request.cookies.get(session_cookie_name))
         response = jsonify({"ok": True})
         clear_session_cookie(response)
-        response.set_cookie(csrf_cookie_name, "", expires=0, path="/")
+        clear_named_cookie(response, csrf_cookie_name)
         return response
 
     @app.get("/api/v1/auth/me")
@@ -264,28 +296,33 @@ def create_app(store: SQLiteStore | None = None, database: str | None = None) ->
         body = json_body()
         if set(body) - {"currentPassword", "newPassword"}:
             raise ApiError(400, "invalid_request", "Unexpected password fields.")
-        current = unicodedata_normalize(body.get("currentPassword"))
-        new_password = normalize_password(body.get("newPassword"))
-        client_key = request.remote_addr or "unknown"
-        wait = auth.throttle.blocked(account_id, client_key)
+        wait = auth.throttle.attempt((f"change-client:{request.remote_addr}", 30),
+                                     (f"change-account:{account_id}", 15))
         if wait:
-            response = jsonify({"error": {"code": "rate_limited", "message": "Please try again later."}})
-            response.status_code, response.headers["Retry-After"] = 429, str(wait)
-            return response
+            return rate_limited(wait)
+        new_password = normalize_password(body.get("newPassword"))
+        client_key = f"client:{request.remote_addr or 'unknown'}"
+        account_key = f"password:{account_id}"
+        client_wait = auth.throttle.retry_after(client_key)
+        if client_wait:
+            return rate_limited(client_wait)
+        current = login_password(body.get("currentPassword"))
+        account_wait = auth.throttle.retry_after(account_key)
+        if account_wait:
+            return rate_limited(account_wait)
         with repository.connect() as connection:
             account = connection.execute("SELECT password_verifier FROM accounts WHERE id=?", (account_id,)).fetchone()
-        if account is None or not auth.verify_password(current, account["password_verifier"]):
-            auth.throttle.failure(account_id)
+        valid = account is not None and current is not None and auth.verify_password(current, account["password_verifier"])
+        if not valid:
+            auth.throttle.failure(account_key)
             auth.throttle.failure(client_key)
             raise ApiError(401, "invalid_credentials", "Current password is invalid.")
-        auth.throttle.success(account_id, client_key)
-        verifier = auth.hash_password(new_password)
-        with repository.transaction() as connection:
-            connection.execute(
-                "UPDATE accounts SET password_verifier=?,updated_at=? WHERE id=?", (verifier, iso(utc_now()), account_id)
-            )
-        auth.revoke_account_sessions(account_id)
-        session_id, csrf_token, _ = auth.create_session(account_id)
+        auth.throttle.success(account_key, client_key)
+        try:
+            verifier = auth.hasher.hash(new_password)
+        except Exception:
+            raise ApiError(500, "internal_error", "An unexpected server error occurred.") from None
+        session_id, csrf_token = auth.change_password(account_id, account["password_verifier"], verifier)
         response = jsonify({"ok": True, "csrfToken": csrf_token})
         set_session_cookie(response, session_id)
         return response
@@ -294,6 +331,8 @@ def create_app(store: SQLiteStore | None = None, database: str | None = None) ->
         account_id, csrf_verifier = require_session()
         if request.method in {"POST", "PUT", "DELETE", "PATCH"}:
             require_csrf(account_id, csrf_verifier)
+        if request.args and not (request.endpoint in {"programs", "collections"} and request.method in {"GET", "HEAD"}):
+            raise ApiError(400, "invalid_request", "This operation takes no query parameters.")
         return account_id
 
     def program_response(row: dict[str, Any], status: int = 200):
@@ -320,7 +359,7 @@ def create_app(store: SQLiteStore | None = None, database: str | None = None) ->
     def program(record_id: str):
         owner_id = authenticated()
         record_id = validate_identifier(record_id)
-        if request.method == "GET":
+        if request.method in {"GET", "HEAD"}:
             return program_response(service.get_program(owner_id, record_id))
         if request.method == "PUT":
             return program_response(service.update_program(owner_id, record_id, validate_program(json_body()), request.headers.get("If-Match")))
@@ -339,7 +378,7 @@ def create_app(store: SQLiteStore | None = None, database: str | None = None) ->
     def collection(collection_id: str):
         owner_id = authenticated()
         collection_id = validate_identifier(collection_id)
-        if request.method == "GET":
+        if request.method in {"GET", "HEAD"}:
             return collection_response(service.get_collection(owner_id, collection_id))
         if request.method == "PUT":
             return collection_response(service.update_collection(owner_id, collection_id, validate_collection(json_body()), request.headers.get("If-Match")))

@@ -9,8 +9,8 @@ from typing import Any
 
 from flask import Blueprint, Flask, Response, jsonify, request
 
-# Assign07's LAMBDA3 interpreter is a sibling assignment directory.
-lambda3_dir = Path(__file__).resolve().parents[3] / "07" / "LAMBDA3"
+# Assign07's LAMBDA3 interpreter is bundled with the submission.
+lambda3_dir = Path(__file__).resolve().parents[1] / "LAMBDA3"
 if not lambda3_dir.is_dir():
     raise ImportError(f"LAMBDA3 implementation not found at {lambda3_dir}")
 sys.path.insert(0, str(lambda3_dir))
@@ -64,7 +64,11 @@ class LambdaService:
         source = params.get("source")
         if not isinstance(source, str) or not source.strip():
             raise RpcFault(-32602, "Invalid params", {"parameter": "source", "reason": "must be a nonempty string"})
-        if len(source.encode("utf-8")) > MAX_SOURCE_BYTES:
+        try:
+            size = len(source.encode("utf-8"))
+        except UnicodeEncodeError:
+            raise RpcFault(-32602, "Invalid params", {"parameter": "source", "reason": "invalid Unicode"}) from None
+        if size > MAX_SOURCE_BYTES:
             raise RpcFault(-32602, "Invalid params", {"parameter": "source", "reason": f"maximum size is {MAX_SOURCE_BYTES} UTF-8 bytes"})
         target = None
         if method == "lambda.compile":
@@ -124,8 +128,8 @@ def register_rpc_routes(app: Flask, service=None) -> None:
     def handle(item):
         if not isinstance(item, dict):
             return _error(None, -32600, "Invalid Request")
-        raw_id = item.get("id", "__missing")
-        has_id = raw_id != "__missing"
+        raw_id = item.get("id")
+        has_id = "id" in item
         rid = raw_id if has_id and _is_id(raw_id) else None
         if item.get("jsonrpc") != "2.0" or not isinstance(item.get("method"), str) or (has_id and not _is_id(raw_id)):
             return _error(None, -32600, "Invalid Request")

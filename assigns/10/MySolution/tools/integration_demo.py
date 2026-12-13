@@ -47,7 +47,7 @@ class Client:
 
 
 def rpc(client: Client, source: str, request_id: str):
-    status, body, _ = client.call(
+    _, body, _ = client.call(
         "/rpc", "POST",
         {"jsonrpc": "2.0", "method": "lambda.interpret", "params": {"source": source}, "id": request_id},
     )
@@ -57,11 +57,13 @@ def rpc(client: Client, source: str, request_id: str):
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--database", default="http://127.0.0.1:5000")
-    parser.add_argument("--lambda3", default=None)
     args = parser.parse_args()
     client = Client(args.database)
     suffix = secrets.token_hex(4)
-    password = "Integration password with 20 characters"
+    password = secrets.token_urlsafe(24)
+    program_id = None
+    collection_id = None
+    passed = False
     try:
         client.register_and_login(f"demo_{suffix}", password)
     except Exception as error:
@@ -69,16 +71,16 @@ def main() -> int:
         return 1
 
     try:
-        _, created, headers = client.call(
+        _, created, _ = client.call(
             "/api/v1/programs", "POST",
             {"name": f"integration-{suffix}", "source": "20 + 22"},
         )
         program = created["program"]
-        etag = headers["ETag"]
+        program_id = program["id"]
         _, reloaded, _ = client.call(f"/api/v1/programs/{program['id']}")
         print(f"Saved and reloaded program {reloaded['program']['name']} at revision {reloaded['program']['revision']}.")
 
-        _, made, _ = client.call("/api/v1/collections", "POST", {"name": f"checks-{suffix}"})
+        _, made, headers = client.call("/api/v1/collections", "POST", {"name": f"checks-{suffix}"})
         collection = made["collection"]
         collection_id = collection["id"]
         cases = [
@@ -88,23 +90,49 @@ def main() -> int:
         for case in cases:
             _, added, headers = client.call(
                 f"/api/v1/collections/{collection_id}/cases", "POST", case,
-                {"If-Match": headers["ETag"] if "headers" in locals() else '"1"'},
+                {"If-Match": headers["ETag"]},
             )
             collection = added["collection"]
+        _, saved, _ = client.call(f"/api/v1/collections/{collection_id}")
+        if saved["collection"] != collection or reloaded["program"] != program:
+            raise RuntimeError("Saved record differs from its reloaded copy.")
+        outcomes = []
         for case in collection["cases"]:
             result = rpc(client, case["source"], case["id"])
+            if result.get("id") != case["id"]:
+                raise RuntimeError("RPC response ID does not match its case.")
             if case["expected"]["kind"] == "value":
                 passed = result.get("result", {}).get("value") == case["expected"]["value"]
                 detail = result.get("result", {}).get("value", "RPC failure")
             else:
                 passed = result.get("error", {}).get("code") == -32010
                 detail = result.get("error", {}).get("message", "Unexpected success")
-            print(f"{'PASS' if passed else 'FAIL'} {case['name']} · case {case['id']} · {detail}")
+            print(f"{'PASS' if passed else 'FAIL'} {case['name']} | case {case['id']} | {detail}")
+            outcomes.append(passed)
         print("Demo preserved case IDs and source snapshots.")
-        return 0
+        return 0 if all(outcomes) else 1
     except Exception as error:
         print(f"Integration demo failed: {error}")
         return 1
+    finally:
+        if collection_id:
+            try:
+                _, _, collection_headers = client.call(f"/api/v1/collections/{collection_id}")
+                client.call(
+                    f"/api/v1/collections/{collection_id}", "DELETE",
+                    extra_headers={"If-Match": collection_headers["ETag"]},
+                )
+            except Exception as error:
+                print(f"Collection cleanup failed: {error}")
+        if program_id:
+            try:
+                _, _, program_headers = client.call(f"/api/v1/programs/{program_id}")
+                client.call(
+                    f"/api/v1/programs/{program_id}", "DELETE",
+                    extra_headers={"If-Match": program_headers["ETag"]},
+                )
+            except Exception as error:
+                print(f"Program cleanup failed: {error}")
 
 
 if __name__ == "__main__":

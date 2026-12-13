@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import json
 import secrets
 from datetime import datetime, timezone
@@ -144,6 +143,8 @@ class DatabaseService:
 
     def get_collection(self, owner_id: str, record_id: str) -> dict[str, Any]:
         with self.store.connect() as connection:
+            # Read metadata and ordered cases from the same committed snapshot.
+            connection.execute("BEGIN")
             row = self._collection_row(connection, owner_id, record_id)
         if row is None:
             raise self._not_found()
@@ -219,7 +220,7 @@ class DatabaseService:
     def delete_case(self, owner_id: str, collection_id: str, case_id: str, if_match: str | None) -> dict[str, Any]:
         with self.store.transaction() as connection:
             collection = self._collection_row(connection, owner_id, collection_id)
-            if collection is None:
+            if collection is None or not any(case["id"] == case_id for case in collection["cases"]):
                 raise self._not_found()
             self._require_match(collection, if_match)
             result = connection.execute("DELETE FROM cases WHERE id=? AND collection_id=?", (case_id, collection_id))
@@ -246,7 +247,11 @@ class DatabaseService:
                     rows = connection.execute(
                         "SELECT * FROM programs WHERE owner_id=? ORDER BY id", (owner_id,)
                     ).fetchall()
-                    snapshot = [dict(row) for row in rows]
+                    snapshot = []
+                    for row in rows:
+                        item = dict(row)
+                        item.pop("owner_id", None)
+                        snapshot.append(item)
                 else:
                     snapshot = []
                     rows = connection.execute(
@@ -254,6 +259,8 @@ class DatabaseService:
                     ).fetchall()
                     for row in rows:
                         snapshot.append(self._collection_row(connection, owner_id, row["id"]))
+                if len(snapshot) <= limit:
+                    return {"items": snapshot, "next_cursor": None}
                 snapshot_id = secrets.token_urlsafe(18)
                 connection.execute(
                     "INSERT INTO pagination_snapshots(id,owner_id,kind,items) VALUES(?,?,?,?)",
@@ -265,7 +272,8 @@ class DatabaseService:
                     raise ApiError(400, "invalid_request", "The cursor is invalid or has expired.")
                 cursor_row = connection.execute(
                     "SELECT c.snapshot_id,c.offset_value,s.owner_id FROM pagination_cursors c "
-                    "JOIN pagination_snapshots s ON s.id=c.snapshot_id WHERE c.cursor=?", (cursor,)
+                    "JOIN pagination_snapshots s ON s.id=c.snapshot_id WHERE c.cursor=? AND s.kind=?",
+                    (cursor, kind),
                 ).fetchone()
                 if cursor_row is None or cursor_row["owner_id"] != owner_id:
                     raise ApiError(400, "invalid_request", "The cursor is invalid or has expired.")

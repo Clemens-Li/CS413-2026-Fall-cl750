@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator
+from typing import Generator
 
 
 class SQLiteStore:
@@ -14,7 +14,7 @@ class SQLiteStore:
         Path(self.database).parent.mkdir(parents=True, exist_ok=True)
         self.initialize()
 
-    def connect(self) -> sqlite3.Connection:
+    def _open(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.database, timeout=30)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
@@ -23,11 +23,19 @@ class SQLiteStore:
         connection.execute("PRAGMA busy_timeout = 30000")
         return connection
 
-    def initialize(self) -> None:
-        connection = self.connect()
+    @contextmanager
+    def connect(self) -> Generator[sqlite3.Connection, None, None]:
+        connection = self._open()
         try:
+            yield connection
+        finally:
+            connection.close()
+
+    def initialize(self) -> None:
+        with self.connect() as connection:
             connection.executescript(
                 """
+                BEGIN IMMEDIATE;
                 CREATE TABLE IF NOT EXISTS accounts (
                     id TEXT PRIMARY KEY,
                     username TEXT NOT NULL,
@@ -97,18 +105,18 @@ class SQLiteStore:
                     offset_value INTEGER NOT NULL,
                     FOREIGN KEY(snapshot_id) REFERENCES pagination_snapshots(id) ON DELETE CASCADE
                 );
+                -- Assign09 cursor chains last only until the next single-process startup.
+                DELETE FROM pagination_snapshots;
                 CREATE INDEX IF NOT EXISTS idx_program_owner ON programs(owner_id);
                 CREATE INDEX IF NOT EXISTS idx_collection_owner ON collections(owner_id);
                 CREATE INDEX IF NOT EXISTS idx_session_account ON sessions(account_id);
                 """
             )
             connection.commit()
-        finally:
-            connection.close()
 
     @contextmanager
-    def transaction(self) -> Iterator[sqlite3.Connection]:
-        connection = self.connect()
+    def transaction(self) -> Generator[sqlite3.Connection, None, None]:
+        connection = self._open()
         try:
             connection.execute("BEGIN IMMEDIATE")
             yield connection
